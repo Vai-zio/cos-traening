@@ -303,15 +303,84 @@ G.sortpass = () => {
   return { ...q, ch: 5, t: 'Sortering', q: `${algo === 'bubble' ? 'Bubble sort' : 'Insertion sort'} på ${str(a)} (stigende). Hvordan ser listen ud efter ${passes} gennemløb?`, ex: algo === 'bubble' ? 'Bubble sort: sammenlign naboer fra venstre og byt hvis forkert orden; største element ender bagerst hvert gennemløb.' : 'Insertion sort: tag næste element (pivot) og flyt større elementer én plads ned, indtil pivot kan sættes ind.', ref: '5.4 / Slides L10' };
 };
 
+
+// ---- key terms (glossary) ----
+G.gloss_term = (ch) => {
+  const all = window.GLOSS; const g = pick(all.filter(x => ch != null ? x.ch === ch : x.ch >= 1)); const same = shuffle(all.filter(x => x.ch === g.ch && x.t !== g.t));
+  const q = mc(g.t, same.map(x => x.t));
+  return { ...q, ch: g.ch, t: 'Begreber', q: `Hvilket begreb passer til: "${g.d}"`, ex: `${g.t}: ${g.d}`, ref: 'Begreber' };
+};
+G.gloss_def = (ch) => {
+  const all = window.GLOSS; const g = pick(all.filter(x => ch != null ? x.ch === ch : x.ch >= 1)); const same = shuffle(all.filter(x => x.ch === g.ch && x.t !== g.t));
+  const q = mc(g.d, same.map(x => x.d));
+  return { ...q, ch: g.ch, t: 'Begreber', q: `Hvad betyder "${g.t}"?`, ex: `${g.t}: ${g.d}`, ref: 'Begreber' };
+};
+// ---- logic ----
+G.logic = () => {
+  const A = R(0, 1), B = R(0, 1), C = R(0, 1);
+  const forms = [
+    ['(A AND B) OR C', (A & B) | C], ['NOT (A OR B)', 1 - (A | B)], ['A XOR (B AND C)', A ^ (B & C)], ['NOT A AND (B OR C)', (1 - A) & (B | C)],
+    ['(A NAND B) XOR C', (1 - (A & B)) ^ C], ['(A NOR B) OR C', (1 - (A | B)) | C], ['(A XOR B) AND NOT C', (A ^ B) & (1 - C)], ['NOT (A AND B AND C)', 1 - (A & B & C)]];
+  const [f, v] = pick(forms);
+  return { type: 'single', opts: ['0', '1'], ok: [v], ch: 1, t: 'Boolske operationer', q: `A = ${A}, B = ${B}, C = ${C}. Hvad er ${f}?`, ex: 'Regn indefra og ud. AND: 1 kun hvis begge er 1. OR: 1 hvis mindst én er 1. XOR: 1 hvis de er forskellige. NAND/NOR: AND/OR inverteret.', ref: '1.1 / Slides L2' };
+};
+G.demorgan = () => {
+  const cases = [
+    ['NOT (A OR B)', 'NOT A AND NOT B', ['NOT A OR NOT B', 'A AND B', 'NOT A OR B']],
+    ['NOT (A AND B)', 'NOT A OR NOT B', ['NOT A AND NOT B', 'A OR B', 'A AND NOT B']],
+    ['NOT (NOT A AND NOT B)', 'A OR B', ['A AND B', 'NOT A OR NOT B', 'NOT (A OR B)']],
+    ['NOT (NOT A OR NOT B)', 'A AND B', ['A OR B', 'NOT A AND NOT B', 'NOT (A AND B)']]];
+  const [e, r, w] = pick(cases); const q = mc(r, w);
+  return { ...q, ch: 1, t: 'Boolske operationer', q: `Hvilket udtryk er ækvivalent med ${e}?`, ex: 'De Morgan: "bryd stregen, skift tegnet" – NOT(X OR Y) = NOT X AND NOT Y, NOT(X AND Y) = NOT X OR NOT Y. To NOT\'er ophæver hinanden.', ref: 'Slides L2' };
+};
+G.ascii = () => {
+  const c = pick('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'.split('')); const v = c.charCodeAt(0);
+  if (Math.random() < .5) { const q = mc(hex2(v), [hex2(v ^ 0x20), hex2(v + 1), hex2(v - 1), hex2(v ^ 0x10)]); return { ...q, ch: 1, t: 'Tekst', q: `Hvad er ASCII-koden for '${c}' i hexadecimal?`, ex: `'A' = 0x41, 'a' = 0x61, '0' = 0x30 – tæl frem derfra. '${c}' = ${hex2(v)} (${v}).`, ref: '1.4 / ASCII-tabel' }; }
+  const alt = [String.fromCharCode(v ^ 0x20), String.fromCharCode(v + 1), String.fromCharCode(v - 1)].filter(x => x !== c).map(x => `'${x}'`);
+  const q = mc(`'${c}'`, alt); return { ...q, ch: 1, t: 'Tekst', q: `Hvilket tegn har ASCII-koden ${hex2(v)}?`, ex: `'A' = 0x41, 'a' = 0x61, '0' = 0x30. ${hex2(v)} = '${c}'.`, ref: '1.4 / ASCII-tabel' };
+};
+G.vole_encode = () => {
+  const op = pick([1, 2, 3, 4, 5, 7, 8, 9, 10, 11]); const ins = randIns(op);
+  const w = [hex4((ins & 0x0FFF) | ((op === 1 ? 2 : op === 2 ? 1 : op === 3 ? 1 : op === 4 ? 4 : op) << 12)), hex4(((ins & 0xF000) | ((ins & 0xF) << 8) | (ins & 0xF0) | ((ins >> 8) & 0xF))), hex4(randIns(op)), hex4(randIns())];
+  const q = mc(hex4(ins), w.filter(x => x !== hex4(ins)), () => hex4(randIns()));
+  return { ...q, ch: 2, t: 'Vole', q: `Hvilken Vole-instruktion gør dette: ${voleText(ins)}?`, ex: `Op-code ${(ins >> 12).toString(16).toUpperCase()} = ${VOLE[ins >> 12][0]}, operand ${hex4(ins).slice(3)} → ${hex4(ins)}.`, ref: 'App. C' };
+};
+// ---- more Python ----
+G.py_str = () => {
+  const words = ['datalogi', 'computer', 'netværk', 'proces', 'python', 'socket', 'kernel'];
+  const w = pick(words); const a = R(0, 3), b = R(a + 1, Math.min(w.length, a + 4));
+  const kind = R(0, 2);
+  if (kind === 0) { const ans = w.slice(a, b); const q = mc(`'${ans}'`, [`'${w.slice(a, b + 1)}'`, `'${w.slice(a + 1, b + 1)}'`, `'${w.slice(Math.max(0, a - 1), b)}'`].filter(x => x !== `'${ans}'`)); return { ...q, ch: 'py', t: 'Strenge', q: `Hvad giver '${w}'[${a}:${b}]?`, ex: `Indeks starter ved 0; slutindekset ${b} er ikke med → tegn ${a}…${b - 1} = '${ans}'.`, ref: 'Python-note §2' }; }
+  if (kind === 1) { const ans = w.length; const q = mc(ans, [ans - 1, ans + 1, ans + 2]); return { ...q, ch: 'py', t: 'Strenge', q: `Hvad printer print(len('${w}'))?`, ex: `Tæl tegnene: ${ans}.`, ref: 'Python-note §2' }; }
+  const i = R(-3, w.length - 1); const ans = w.at(i); const q = mc(`'${ans}'`, [`'${w.at(i - 1) || w[0]}'`, `'${w.at((i + 1) % w.length)}'`, `'${w[Math.abs(i) % w.length]}'`].filter(x => x !== `'${ans}'`), () => `'${pick(w.split(''))}'`);
+  return { ...q, ch: 'py', t: 'Strenge', q: `Hvad giver '${w}'[${i}]?`, ex: i < 0 ? `Negative indeks tæller bagfra: [-1] er sidste tegn → '${ans}'.` : `Indeks ${i} (første er 0) → '${ans}'.`, ref: 'Python-note §2' };
+};
+G.py_nested = () => {
+  const a = R(2, 4), b = R(2, 4); const kind = R(0, 1);
+  const code = kind ? `count = 0\nfor i in range(${a}):\n    for j in range(i, ${b}):\n        count += 1\nprint(count)` : `count = 0\nfor i in range(${a}):\n    for j in range(${b}):\n        count += 1\nprint(count)`;
+  let c = 0; for (let i = 0; i < a; i++) for (let j = kind ? i : 0; j < b; j++) c++;
+  const q = mc(c, [a * b, a + b, c + 1, Math.max(0, c - 1)].filter(x => x !== c));
+  return { ...q, ch: 'py', t: 'Løkker', q: 'Hvad printes?', code, ex: kind ? `Den indre løkke kører fra i til ${b - 1}, så den bliver kortere for hvert i. I alt ${c}.` : `Indre løkke ${b} gange for hver af de ${a} ydre → ${a}·${b} = ${c}.`, ref: '5.4' };
+};
+G.py_func = () => {
+  const x = R(2, 6), y = R(1, 4); const kind = R(0, 2);
+  let code, ans, ex;
+  if (kind === 0) { code = `def f(a, b):\n    if a > b:\n        return a - b\n    return a + b\n\nprint(f(${x}, ${y}) + f(${y}, ${x}))`; const f = (a, b) => a > b ? a - b : a + b; ans = f(x, y) + f(y, x); ex = `f(${x}, ${y}) = ${f(x, y)}, f(${y}, ${x}) = ${f(y, x)} → ${ans}.`; }
+  else if (kind === 1) { code = `def g(n):\n    if n <= 1:\n        return 1\n    return n * g(n - 1)\n\nprint(g(${x}))`; ans = [1, 1, 2, 6, 24, 120, 720][x]; ex = `g er fakultet: ${x}! = ${ans}.`; }
+  else { code = `def h(lst):\n    total = 0\n    for v in lst:\n        if v % 2 == 0:\n            total += v\n    return total\n\nprint(h([${x}, ${y}, ${x + y}, ${x * y}]))`; ans = [x, y, x + y, x * y].filter(v => v % 2 === 0).reduce((a, b) => a + b, 0); ex = `Summen af de lige tal i listen = ${ans}.`; }
+  const q = mc(ans, [ans + 1, ans - 1, ans * 2, ans + x].filter(v => v !== ans));
+  return { ...q, ch: 'py', t: 'Funktioner', q: 'Hvad printes?', code, ex, ref: '5.2 / 5.5' };
+};
+
 // registry with labels
 window.GENS = [
   ['tc_encode', "2's complement: kod tal", 1], ['tc_decode', "2's complement: læs mønster", 1], ['tc_overflow', 'Addition og overflow', 1], ['excess', 'Excess-notation', 1],
   ['float_decode', 'Floating-point: læs', 1], ['float_encode', 'Floating-point: kod', 1], ['float_missing', 'Floating-point: manglende bits', 1],
-  ['base_conv', 'Binær / hex / decimal', 1], ['mem', 'Adresser og hukommelse', 1], ['hamming', 'Hamming-afstand (ikke pensum)', 1, 1], ['hamming_decode', 'Fejlkorrigerende kode (ikke pensum)', 1, 1], ['parity', 'Paritetsbit (ikke pensum)', 1, 1], ['disk', 'Disk-latency (ikke pensum)', 1, 1],
-  ['vole_decode', 'Vole: hvad gør instruktionen', 2], ['vole_type', 'Vole: instruktionstype', 2], ['vole_trace', 'Vole: spor et program', 2], ['jump', 'Vole: JUMP og PC', 2], ['mask', 'Masker (AND/OR/XOR)', 2], ['rotate', 'Rotation', 2],
+  ['base_conv', 'Binær / hex / decimal', 1], ['logic', 'Logiske gates: regn udtryk', 1], ['demorgan', 'De Morgans love', 1], ['ascii', 'ASCII ↔ hex', 1], ['mem', 'Adresser og hukommelse', 1], ['hamming', 'Hamming-afstand (ikke pensum)', 1, 1], ['hamming_decode', 'Fejlkorrigerende kode (ikke pensum)', 1, 1], ['parity', 'Paritetsbit (ikke pensum)', 1, 1], ['disk', 'Disk-latency (ikke pensum)', 1, 1],
+  ['vole_decode', 'Vole: hvad gør instruktionen', 2], ['vole_type', 'Vole: instruktionstype', 2], ['vole_encode', 'Vole: find instruktionen', 2], ['vole_trace', 'Vole: spor et program', 2], ['jump', 'Vole: JUMP og PC', 2], ['mask', 'Masker (AND/OR/XOR)', 2], ['rotate', 'Rotation', 2],
   ['subnet_hosts', 'Subnet: antal hosts', 4], ['subnet_mask', 'Subnetmaske', 4], ['subnet_attr', 'Subnet: netværk/broadcast/hosts', 4], ['binsearch', 'Binær søgning: antal sammenligninger', 5], ['sortpass', 'Sortering: gennemløb', 5],
-  ['py_while', 'Python: while-løkker', 'py'], ['py_for', 'Python: for/range', 'py'], ['py_if', 'Python: if/elif', 'py'], ['py_ops', 'Python: operatorer', 'py'],
+  ['py_while', 'Python: while-løkker', 'py'], ['py_for', 'Python: for/range', 'py'], ['py_if', 'Python: if/elif', 'py'], ['py_ops', 'Python: operatorer', 'py'], ['py_str', 'Python: strenge og indeks', 'py'], ['py_nested', 'Python: løkker i løkker', 'py'], ['py_func', 'Python: funktioner og rekursion', 'py'], ['gloss_term', 'Begreber: definition → begreb', 'g'], ['gloss_def', 'Begreber: begreb → definition', 'g'],
 ].map(([k, label, ch, x]) => ({ k, label, ch, x: !!x }));
-window.genQuestion = function (k) { const q = G[k](); q.id = 'gen-' + k; q.gen = k; return q; };
+window.genQuestion = function (k, arg) { const q = G[k](arg); q.id = 'gen-' + k; q.gen = k; return q; };
 window.bitsUtil = { bin, tcEncode, tcDecode, floatVal, floatStr, frac, hex2, hex4 };
 }
