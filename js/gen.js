@@ -1,0 +1,317 @@
+// Exercise generators: each returns a fresh question in the same shape as the bank (window.QB).
+// They make unlimited practice for the calculation-type exam questions.
+{
+const R = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+const pick = a => a[R(0, a.length - 1)];
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = R(0, i); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const bin = (v, n) => (v >>> 0).toString(2).padStart(n, '0').slice(-n);
+const group = s => s.replace(/(.{4})(?=.)/g, '$1 ');
+const hex2 = v => '0x' + (v & 255).toString(16).toUpperCase().padStart(2, '0');
+const hex4 = v => '0x' + (v & 0xffff).toString(16).toUpperCase().padStart(4, '0');
+
+// Build a single-choice question from a right answer and candidate distractors (deduplicated).
+function mc(right, wrongs, extra) {
+  const set = [String(right)];
+  for (const w of wrongs) { const s = String(w); if (!set.includes(s) && set.length < 4) set.push(s); }
+  let guard = 0;
+  while (set.length < 4 && extra && guard++ < 50) { const s = String(extra()); if (!set.includes(s)) set.push(s); }
+  const opts = shuffle(set);
+  return { type: 'single', opts, ok: [opts.indexOf(String(right))] };
+}
+
+// two's complement helpers
+const tcEncode = (v, n) => bin(v < 0 ? (1 << n) + v : v, n);
+const tcDecode = (s) => { const n = s.length; const u = parseInt(s, 2); return s[0] === '1' ? u - (1 << n) : u; };
+const flipAll = s => s.replace(/[01]/g, c => c === '0' ? '1' : '0');
+
+// fractions for the 8-bit float format
+function frac(num, den) { // num/den -> "2 3/4", "-3/8"
+  const g = (a, b) => b ? g(b, a % b) : a;
+  const sign = num < 0 ? '-' : ''; num = Math.abs(num);
+  const whole = Math.floor(num / den), r = num % den;
+  if (!r) return sign + whole;
+  const d = g(r, den);
+  return sign + (whole ? whole + ' ' : '') + (r / d) + '/' + (den / d);
+}
+// value of a float byte as a fraction over 128
+function floatVal(byte) {
+  const s = byte >> 7, e = ((byte >> 4) & 7) - 4, m = byte & 15;
+  // value = m/16 * 2^e  -> over 128: m * 2^(e+3)
+  const num = m * Math.pow(2, e + 3);
+  return { num: s ? -num : num, den: 128, s, e, m };
+}
+const floatStr = b => { const f = floatVal(b); return frac(f.num, f.den); };
+
+const G = {};
+G.tc_encode = () => {
+  const n = pick([8, 8, 16]); const v = -R(1, n === 8 ? 128 : 3000) * (Math.random() < .85 ? 1 : -1);
+  const right = tcEncode(v, n);
+  const mag = bin(Math.abs(v), n);
+  const signMag = '1' + mag.slice(1);
+  const ones = v < 0 ? flipAll(mag) : '1' + mag.slice(1);
+  const q = mc(group(right), [group(signMag), group(ones), group(mag)], () => group(bin(R(0, (1 << n) - 1), n)));
+  return { ...q, ch: 1, t: "2's complement", q: `Hvordan repræsenteres ${v} i ${n}-bit 2's complement?`,
+    ex: v < 0 ? `|${v}| = ${group(mag)}. Kopiér bits fra højre til og med første 1, inverter resten → ${group(right)}.` : `Positivt tal: almindelig binær med 0 forrest → ${group(right)}.`, ref: '1.6 s. 70' };
+};
+G.tc_decode = () => {
+  const n = pick([4, 8, 8]); const s = '1' + bin(R(0, (1 << (n - 1)) - 1), n - 1);
+  const v = tcDecode(s); const u = parseInt(s, 2);
+  const q = mc(v, [u, -(u - (1 << (n - 1))), v + 1, -(parseInt(flipAll(s), 2))], () => -R(1, 1 << (n - 1)));
+  return { ...q, ch: 1, t: "2's complement", q: `Hvilken værdi har ${group(s)} i ${n}-bit 2's complement?`,
+    ex: `Fortegnsbit 1 → negativ. Venstre bit vejer −${1 << (n - 1)}: −${1 << (n - 1)} + ${u - (1 << (n - 1))} = ${v}.`, ref: '1.6 s. 70' };
+};
+G.tc_overflow = () => {
+  const n = 4; const a = R(-8, 7), b = R(-8, 7); const sum = a + b; const over = sum > 7 || sum < -8;
+  const res = tcEncode(((sum % 16) + 16 + 8) % 16 - 8, n);
+  const right = `${res}${over ? ' – overflow' : ' – ingen overflow'}`;
+  const wrong = [`${res}${over ? ' – ingen overflow' : ' – overflow'}`, `${tcEncode(((sum + 1 + 16 + 8) % 16) - 8, 4)} – ingen overflow`, `${tcEncode(((sum - 1 + 16 + 8) % 16) - 8, 4)} – overflow`];
+  const q = mc(right, wrong);
+  return { ...q, ch: 1, t: 'Overflow', q: `Læg ${tcEncode(a, 4)} og ${tcEncode(b, 4)} sammen i 4-bit 2's complement. Resultat?`,
+    ex: `${a} + ${b} = ${sum}. Interval −8…7 → ${over ? 'uden for → overflow (samme fortegn ind, andet fortegn ud)' : 'passer'}. Mønster: ${res}.`, ref: '1.6 s. 71' };
+};
+G.excess = () => {
+  const n = pick([3, 4]); const bias = 1 << (n - 1); const s = bin(R(0, (1 << n) - 1), n); const v = parseInt(s, 2) - bias;
+  const q = mc(v, [parseInt(s, 2), tcDecode(s), -v, v + 1], () => R(-bias, bias - 1));
+  return { ...q, ch: 1, t: 'Excess-notation', q: `Hvilken værdi har ${s} i excess-${bias} notation?`, ex: `Binær værdi ${parseInt(s, 2)} − ${bias} = ${v}.`, ref: '1.6 s. 73' };
+};
+function randFloatByte() { // normalized (mantissa starts with 1)
+  return (R(0, 1) << 7) | (R(0, 7) << 4) | (8 | R(0, 7));
+}
+G.float_decode = () => {
+  const b = randFloatByte(); const s = bin(b, 8); const f = floatVal(b);
+  const wrongExp = frac(f.m * Math.pow(2, -f.e + 3) * (f.s ? -1 : 1), 128);
+  const noSign = frac(Math.abs(f.num), 128);
+  const q = mc(floatStr(b), [wrongExp, f.s ? noSign : frac(-f.num, 128), floatStr(b ^ 0x10), floatStr(b ^ 0x01)], () => floatStr(randFloatByte()));
+  const expBits = s.slice(1, 4);
+  return { ...q, ch: 1, t: 'Floating-point', q: `Hvilken værdi repræsenterer ${s.slice(0, 1)} ${expBits} ${s.slice(4)} i bogens 8-bit floating-point (1 fortegn, 3 excess-4 eksponent, 4 mantisse)?`,
+    ex: `Fortegn ${s[0]}, eksponent ${expBits} = ${f.e >= 0 ? '+' : ''}${f.e}, mantisse .${s.slice(4)} → flyt kommaet ${Math.abs(f.e)} ${f.e >= 0 ? 'til højre' : 'til venstre'} → ${floatStr(b)}.`, ref: '1.7 s. 78' };
+};
+G.float_encode = () => {
+  const b = randFloatByte(); const s = bin(b, 8);
+  const q = mc(s, [bin(b ^ 0x80, 8), bin(b ^ 0x30, 8), bin((b & 0xF0) | ((b & 15) >> 1), 8)], () => bin(randFloatByte(), 8));
+  const f = floatVal(b);
+  return { ...q, ch: 1, t: 'Floating-point', q: `Hvordan gemmes ${floatStr(b)} i bogens 8-bit floating-point notation?`,
+    ex: `Mantisse fra første 1: ${s.slice(4)}. Kommaet flyttes ${Math.abs(f.e)} ${f.e >= 0 ? 'til højre' : 'til venstre'} → eksponent ${f.e} = ${s.slice(1, 4)} (excess-4). Fortegn ${s[0]}. → ${s}.`, ref: '1.7 s. 79' };
+};
+G.float_missing = () => {
+  const b = randFloatByte(); const s = bin(b, 8); const i = R(1, 7);
+  const shown = '_' + s.slice(1, i) + '_' + s.slice(i + 1);
+  const right = `${s[0]} og ${s[i]}`;
+  const opts = ['0 og 0', '0 og 1', '1 og 0', '1 og 1'];
+  return { type: 'single', opts, ok: [opts.indexOf(right)], ch: 1, t: 'Floating-point',
+    q: `Hvilke bits mangler på de tomme pladser for at ${shown} repræsenterer ${floatStr(b)} i floating-point notation?`,
+    ex: `Fuldt mønster: ${s} (fortegn ${s[0]}, eksponent ${s.slice(1, 4)}, mantisse ${s.slice(4)}).`, ref: '1.7 s. 78' };
+};
+G.base_conv = () => {
+  const v = R(16, 255); const kind = R(0, 2);
+  if (kind === 0) { const q = mc(hex2(v), [hex2(((v & 15) << 4) | (v >> 4)), hex2(v + 1), hex2(v ^ 0x10)]); return { ...q, ch: 1, t: 'Hexadecimal', q: `Hvad er ${group(bin(v, 8))} i hexadecimal?`, ex: 'Del i grupper af 4 bits fra højre.', ref: '1.1 s. 44' }; }
+  if (kind === 1) { const q = mc(v, [v + 16, v - 2, parseInt(bin(v, 8).split('').reverse().join(''), 2)]); return { ...q, ch: 1, t: 'Binære tal', q: `Hvad er ${group(bin(v, 8))}₂ i decimal?`, ex: `Læg vægtene sammen: ${bin(v, 8).split('').map((c, i) => c === '1' ? 128 >> i : 0).filter(Boolean).join(' + ')} = ${v}.`, ref: '1.5 s. 65' }; }
+  const q = mc(group(bin(v, 8)), [group(bin(v ^ 1, 8)), group(bin(v ^ 0x80, 8)), group(bin(v, 8).split('').reverse().join(''))]);
+  return { ...q, ch: 1, t: 'Binære tal', q: `Hvad er ${v} i binær (8 bit)?`, ex: 'Divider gentagne gange med 2 og læs resterne nedefra og op.', ref: '1.5 s. 65' };
+};
+G.hamming = () => {
+  const a = R(0, 63); let b = a ^ (1 << R(0, 5)); if (Math.random() < .7) b ^= (1 << R(0, 5)); if (Math.random() < .5) b ^= (1 << R(0, 5));
+  const d = bin(a ^ b, 6).split('').filter(c => c === '1').length;
+  const q = mc(d, [d + 1, Math.max(0, d - 1), d + 2, 6 - d].filter(x => x !== d));
+  return { ...q, ch: 1, t: 'Fejlkorrektion', q: `Hvad er Hamming-afstanden mellem ${bin(a, 6)} og ${bin(b, 6)}?`, ex: `XOR: ${bin(a ^ b, 6)} → antal 1-taller = ${d}.`, ref: '1.10 s. 98' };
+};
+G.hamming_decode = () => {
+  const code = { A: '000000', B: '001111', C: '010011', D: '011100', E: '100110', F: '101001', G: '110101', H: '111010' };
+  const L = pick(Object.keys(code)); const p = parseInt(code[L], 2) ^ (1 << R(0, 5)); const s = bin(p, 6);
+  const opts = shuffle(Object.keys(code)).slice(0, 4); if (!opts.includes(L)) opts[R(0, 3)] = L;
+  return { type: 'single', opts, ok: [opts.indexOf(L)], ch: 1, t: 'Fejlkorrektion', q: `Med bogens fejlkorrigerende kode (A=000000, B=001111, C=010011, D=011100, E=100110, F=101001, G=110101, H=111010) modtages ${s}. Hvilket tegn blev sendt?`, ex: `${s} har afstand 1 til ${L} = ${code[L]}.`, ref: '1.10 s. 99' };
+};
+G.parity = () => {
+  const v = R(1, 127); const s = bin(v, 7); const ones = s.split('').filter(c => c === '1').length; const odd = Math.random() < .5;
+  const pbit = odd ? (ones % 2 ? 0 : 1) : (ones % 2);
+  return { type: 'single', opts: ['0', '1'], ok: [pbit], ch: 1, t: 'Fejlkorrektion', q: `Med ${odd ? 'ulige' : 'lige'} paritet: hvilken paritetsbit tilføjes ${s}?`, ex: `${ones} ettere → paritetsbit ${pbit} giver ${ones + pbit} (${(ones + pbit) % 2 ? 'ulige' : 'lige'}).`, ref: '1.10 s. 97' };
+};
+G.mem = () => {
+  const n = R(8, 24); const v = Math.pow(2, n);
+  const q = mc(v.toLocaleString('da-DK'), [(v / 2).toLocaleString('da-DK'), (v * 2).toLocaleString('da-DK'), (n * 8).toLocaleString('da-DK')]);
+  return { ...q, ch: 1, t: 'Hukommelse', q: `Hvor mange hukommelsesceller kan adresseres med ${n}-bit adresser?`, ex: `2^${n} = ${v.toLocaleString('da-DK')}.`, ref: '1.2 s. 48' };
+};
+G.disk = () => {
+  const rpm = pick([3000, 3600, 5400, 6000, 7200, 12000, 15000]); const ms = 60000 / rpm / 2; const f = x => (Math.round(x * 100) / 100).toLocaleString('da-DK') + ' ms';
+  const q = mc(f(ms), [f(ms * 2), f(ms / 2), f(ms * 4)]);
+  return { ...q, ch: 1, t: 'Masselager', q: `En disk roterer med ${rpm} rpm. Hvad er den gennemsnitlige rotationsforsinkelse (latency)?`, ex: `${rpm} rpm = ${rpm / 60} omdr./s → én omdrejning = ${f(ms * 2)} → gennemsnit = en halv omdrejning = ${f(ms)}.`, ref: '1.3 s. 51' };
+};
+
+// ---- Vole ----
+const VOLE = {
+  1: ['LOAD', 'R%R ← indholdet af celle %XY', 'Dataoverførsel'], 2: ['LOAD', 'R%R ← værdien %XY', 'Dataoverførsel'], 3: ['STORE', 'celle %XY ← R%R', 'Dataoverførsel'],
+  4: ['MOVE', 'R%T ← R%S', 'Dataoverførsel'], 5: ['ADD', "R%R ← R%S + R%T (2's complement)", 'Aritmetik/logik'], 6: ['ADDF', 'R%R ← R%S + R%T (floating-point)', 'Aritmetik/logik'],
+  7: ['OR', 'R%R ← R%S OR R%T', 'Aritmetik/logik'], 8: ['AND', 'R%R ← R%S AND R%T', 'Aritmetik/logik'], 9: ['XOR', 'R%R ← R%S XOR R%T', 'Aritmetik/logik'],
+  10: ['ROTATE', 'Rotér R%R %T bit til højre', 'Aritmetik/logik'], 11: ['JUMP', 'Hop til %XY hvis R%R = R0', 'Kontrol'], 12: ['HALT', 'Stop', 'Kontrol'] };
+window.voleDescribe = function (ins) {
+  const op = ins >> 12, r = (ins >> 8) & 15, s = (ins >> 4) & 15, t = ins & 15, xy = ins & 255;
+  const d = VOLE[op]; if (!d) return 'Ukendt op-code';
+  const H = v => v.toString(16).toUpperCase();
+  return d[1].replace('%XY', hex2(xy)).replace('%R', H(r)).replace('%S', H(op === 4 ? r : s)).replace('%T', H(t)).replace('R%T ← R' + H(r), 'R' + H(t) + ' ← R' + H(s))
+    .replace(/R(\w) ← R(\w)$/, (m) => m);
+};
+function voleText(ins) { // clearer description used in questions
+  const op = ins >> 12, r = (ins >> 8) & 15, s = (ins >> 4) & 15, t = ins & 15, xy = ins & 255, H = v => v.toString(16).toUpperCase();
+  switch (op) {
+    case 1: return `Loader R${H(r)} med indholdet af celle ${hex2(xy)}`;
+    case 2: return `Loader R${H(r)} med værdien ${hex2(xy)}`;
+    case 3: return `Gemmer R${H(r)} i celle ${hex2(xy)}`;
+    case 4: return `Kopierer R${H(s)} til R${H(t)}`;
+    case 5: return `R${H(r)} = R${H(s)} + R${H(t)} (2's complement)`;
+    case 6: return `R${H(r)} = R${H(s)} + R${H(t)} (floating-point)`;
+    case 7: return `R${H(r)} = R${H(s)} OR R${H(t)}`;
+    case 8: return `R${H(r)} = R${H(s)} AND R${H(t)}`;
+    case 9: return `R${H(r)} = R${H(s)} XOR R${H(t)}`;
+    case 10: return `Roterer R${H(r)} ${t} bit til højre`;
+    case 11: return `Hopper til ${hex2(xy)} hvis R${H(r)} = R0`;
+    case 12: return 'Stopper (HALT)';
+  }
+}
+window.voleText = voleText;
+function randIns(op) {
+  op = op || R(1, 12);
+  if (op === 4) return (4 << 12) | (R(0, 15) << 4) | R(0, 15);
+  if (op === 10) return (10 << 12) | (R(0, 15) << 8) | R(1, 7);
+  if (op === 12) return 0xC000;
+  return (op << 12) | R(0, 0xFFF);
+}
+G.vole_decode = () => {
+  const op = pick([1, 2, 3, 4, 5, 7, 8, 9, 10, 11]); const ins = randIns(op);
+  const r = (ins >> 8) & 15, xy = ins & 255;
+  const swaps = { 1: (2 << 12) | (ins & 0xFFF), 2: (1 << 12) | (ins & 0xFFF), 3: (1 << 12) | (ins & 0xFFF) };
+  const w = [swaps[op] ? voleText(swaps[op]) : voleText(randIns()), voleText(randIns()), voleText(randIns())];
+  if (op === 4) w.unshift(`Kopierer R${((ins >> 0) & 15).toString(16).toUpperCase()} til R${((ins >> 4) & 15).toString(16).toUpperCase()}`);
+  if (op === 3) w.unshift(`Gemmer værdien ${hex2(xy)} i R${r.toString(16).toUpperCase()}`);
+  const q = mc(voleText(ins), w, () => voleText(randIns()));
+  return { ...q, ch: 2, t: 'Vole', q: `Hvad gør Vole-instruktionen ${hex4(ins)}?`, ex: `Op-code ${(ins >> 12).toString(16).toUpperCase()} = ${VOLE[ins >> 12][0]}. Operand: ${hex4(ins).slice(3)}.`, ref: 'App. C s. 675' };
+};
+G.vole_type = () => {
+  const ins = randIns(); const c = VOLE[ins >> 12][2]; const opts = ['Dataoverførsel', 'Aritmetik/logik', 'Kontrol'];
+  return { type: 'single', opts, ok: [opts.indexOf(c)], ch: 2, t: 'Vole', q: `Hvilken instruktionstype er ${hex4(ins)}?`, ex: `Op-code ${(ins >> 12).toString(16).toUpperCase()} = ${VOLE[ins >> 12][0]} → ${c}. (1–4 overførsel, 5–A aritmetik/logik, B–C kontrol.)`, ref: '2.2 s. 116' };
+};
+G.vole_trace = () => {
+  // small straight-line program using immediate loads + ALU ops; ask for one register at the end
+  const regs = new Array(16).fill(0); const lines = []; const used = [];
+  const nLoads = R(2, 3);
+  for (let i = 0; i < nLoads; i++) { let r; do { r = R(1, 9); } while (used.includes(r)); used.push(r); const v = R(1, 255); regs[r] = v; lines.push((2 << 12) | (r << 8) | v); }
+  const nOps = R(1, 3); let last = 0;
+  for (let i = 0; i < nOps; i++) {
+    const op = pick([5, 7, 8, 9, 10, 4]); const d = R(1, 9);
+    const s = pick(used), t = pick(used);
+    if (op === 4) { regs[t === d ? d : d] = regs[s]; lines.push((4 << 12) | (s << 4) | d); }
+    else if (op === 10) { const x = R(1, 7); const v = regs[s]; regs[s] = ((v >> x) | (v << (8 - x))) & 255; lines.push((10 << 12) | (s << 8) | x); last = s; continue; }
+    else { const a = regs[s], b = regs[t]; regs[d] = op === 5 ? (a + b) & 255 : op === 7 ? a | b : op === 8 ? a & b : a ^ b; lines.push((op << 12) | (d << 8) | (s << 4) | t); }
+    last = d; if (!used.includes(d)) used.push(d);
+  }
+  lines.push(0xC000);
+  const ans = regs[last];
+  const q = mc(hex2(ans), [hex2(ans ^ 0x0F), hex2((ans + 1) & 255), hex2(ans ^ 0xF0), hex2(((ans << 1) | (ans >> 7)) & 255)], () => hex2(R(0, 255)));
+  const code = lines.map((ins, i) => `${hex2(i * 2).slice(2)}: ${hex4(ins).slice(2)}   ; ${voleText(ins)}`).join('\n');
+  return { ...q, ch: 2, t: 'Vole', q: `Programmet starter i adresse 00. Hvad er i R${last.toString(16).toUpperCase()} når det stopper?`, code: lines.map((ins, i) => `${hex2(i * 2).slice(2)}: ${hex4(ins).slice(2)}`).join('\n'), ex: 'Spor programmet:\n' + code, exCode: true, ref: 'App. C' };
+};
+G.mask = () => {
+  const x = R(0, 255), m = pick([0x0F, 0xF0, 0x3C, 0x81, 0xFF, 0xAA, 0x55, R(1, 254)]); const op = pick(['AND', 'OR', 'XOR']);
+  const r = op === 'AND' ? x & m : op === 'OR' ? x | m : x ^ m;
+  const alt = [x & m, x | m, x ^ m, (~x) & 255].filter(v => v !== r).map(v => group(bin(v, 8)));
+  const q = mc(group(bin(r, 8)), alt, () => group(bin(R(0, 255), 8)));
+  return { ...q, ch: 2, t: 'Logiske operationer', q: `Hvad er ${group(bin(x, 8))} ${op} ${group(bin(m, 8))}?`, ex: op === 'AND' ? 'AND: 1 kun hvor begge er 1 (maske 0 nulstiller).' : op === 'OR' ? 'OR: 1 hvor mindst én er 1 (maske 1 sætter).' : 'XOR: 1 hvor de er forskellige (maske 1 inverterer).', ref: '2.4 s. 130' };
+};
+G.rotate = () => {
+  const x = R(1, 255), k = R(1, 7); const r = ((x >> k) | (x << (8 - k))) & 255; const sh = x >> k; const l = ((x << k) | (x >> (8 - k))) & 255;
+  const q = mc(hex2(r), [hex2(sh), hex2(l), hex2((x << k) & 255)], () => hex2(R(0, 255)));
+  return { ...q, ch: 2, t: 'Rotation og shift', q: `Register R3 indeholder ${hex2(x)}. Hvad indeholder det efter 0xA30${k}?`, ex: `0xA30${k} = rotér R3 ${k} bit til højre: ${bin(x, 8)} → ${bin(r, 8)}.`, ref: 'App. C / 2.4' };
+};
+G.jump = () => {
+  const pc = R(0, 0x70) & 0xFE, target = R(0x80, 0xF0) & 0xFE, r = R(1, 15), r0 = R(0, 3), rv = Math.random() < .5 ? r0 : R(0, 3);
+  const ins = (11 << 12) | (r << 8) | target; const res = rv === r0 ? target : pc + 2;
+  const q = mc(hex2(res), [hex2(res === target ? pc + 2 : target), hex2(pc), hex2(pc + 1)]);
+  return { ...q, ch: 2, t: 'Vole', q: `PC = ${hex2(pc)}, R0 = ${hex2(r0)}, R${r.toString(16).toUpperCase()} = ${hex2(rv)}. Instruktionen i ${hex2(pc)} er ${hex4(ins)}. Hvad er PC efter at instruktionen er udført?`, ex: `Fetch øger PC til ${hex2(pc + 2)}. ${rv === r0 ? 'Registrene er ens → hop: PC = ' + hex2(target) : 'Ikke ens → intet hop: PC forbliver ' + hex2(pc + 2)}.`, ref: 'App. C s. 676' };
+};
+
+// ---- Networks ----
+G.subnet_hosts = () => {
+  const n = R(16, 30); const ip = `${R(1, 223)}.${R(0, 255)}.${R(0, 255)}.${R(0, 255)}/${n}`; const h = Math.pow(2, 32 - n) - 2;
+  const f = v => v.toLocaleString('da-DK');
+  const q = mc(f(h), [f(h + 2), f(Math.pow(2, 32 - n - 1) - 2), f(Math.pow(2, 32 - n + 1) - 2), f(h + 1)]);
+  return { ...q, ch: 4, t: 'Subnetting', q: `Hvor mange host-adresser er der i subnettet ${ip}?`, ex: `32 − ${n} = ${32 - n} host-bits → 2^${32 - n} − 2 = ${f(h)}.`, ref: 'Forelæsning' };
+};
+G.subnet_mask = () => {
+  const n = R(16, 30); const m = n >= 32 ? 0xFFFFFFFF : (0xFFFFFFFF << (32 - n)) >>> 0; const dot = v => [24, 16, 8, 0].map(s => (v >>> s) & 255).join('.');
+  const q = mc(dot(m), [dot((m << 1) >>> 0), dot((0xFFFFFFFF << (32 - n + 1)) >>> 0 === m ? m : (m | (1 << (31 - n))) >>> 0), dot((m << 8) >>> 0)], () => dot((0xFFFFFFFF << R(2, 16)) >>> 0));
+  return { ...q, ch: 4, t: 'Subnetting', q: `Hvad er subnetmasken for /${n}?`, ex: `${n} ettere efterfulgt af ${32 - n} nuller → ${dot(m)}.`, ref: 'Forelæsning' };
+};
+
+// ---- Python tracing ----
+G.py_while = () => {
+  const a = R(2, 6), step = R(1, 3), lim = R(10, 30);
+  let x = a, c = 0; while (x < lim) { x += step; c++; }
+  const kind = R(0, 1);
+  const code = `x = ${a}\ncount = 0\nwhile x < ${lim}:\n    x = x + ${step}\n    count = count + 1\nprint(${kind ? 'count' : 'x'})`;
+  const ans = kind ? c : x;
+  const q = mc(ans, [ans + 1, ans - 1, kind ? c + 1 : x - step, kind ? Math.floor((lim - a) / step) : lim], () => R(1, 40));
+  return { ...q, ch: 'py', t: 'Løkker', q: 'Hvad printes?', code, ex: `Løkken kører ${c} gange; x ender på ${x} (første værdi ≥ ${lim}).`, ref: '5.4' };
+};
+G.py_for = () => {
+  const s = R(0, 3), e = R(5, 10), st = R(1, 3); let sum = 0, n = 0; for (let i = s; i < e; i += st) { sum += i; n++; }
+  const code = `total = 0\nfor i in range(${s}, ${e}, ${st}):\n    total += i\nprint(total)`;
+  let sum2 = 0; for (let i = s; i <= e; i += st) sum2 += i;
+  const q = mc(sum, [sum2 === sum ? sum + e : sum2, sum - s, sum + st], () => R(1, 50));
+  const vals = []; for (let i = s; i < e; i += st) vals.push(i);
+  return { ...q, ch: 'py', t: 'Løkker', q: 'Hvad printes?', code, ex: `range(${s}, ${e}, ${st}) = ${vals.join(', ')} (${e} er ikke med) → sum ${sum}.`, ref: '5.4' };
+};
+G.py_if = () => {
+  const x = R(-5, 15); const a = R(0, 5), b = R(6, 12);
+  const code = `x = ${x}\nif x > ${b}:\n    print('A')\nelif x > ${a}:\n    print('B')\nelif x == ${b}:\n    print('C')\nelse:\n    print('D')`;
+  const ans = x > b ? 'A' : x > a ? 'B' : x === b ? 'C' : 'D';
+  const opts = ['A', 'B', 'C', 'D'];
+  return { type: 'single', opts, ok: [opts.indexOf(ans)], ch: 'py', t: 'Betingelser', q: 'Hvad printes?', code, ex: `Første sande betingelse vinder. Bemærk: 'C' kan aldrig printes, fordi x == ${b} allerede fanges af x > ${a}.`, ref: 'Python-note §3' };
+};
+G.py_ops = () => {
+  const a = R(5, 60), b = R(2, 9); const op = pick(['//', '%', '&', '|', '^', '<<', '>>']);
+  const v = { '//': Math.floor(a / b), '%': a % b, '&': a & b, '|': a | b, '^': a ^ b, '<<': a << (b % 4), '>>': a >> (b % 4) }[op];
+  const bb = (op === '<<' || op === '>>') ? b % 4 : b;
+  const alts = [Math.floor(a / b), a % b, a & b, a | b, a ^ b, a * bb].filter(x => x !== v);
+  const q = mc(v, shuffle(alts), () => R(0, 99));
+  return { ...q, ch: 'py', t: 'Operatorer', q: `Hvad printer print(${a} ${op} ${bb})?`, ex: `${a} = ${bin(a, 8)}, ${bb} = ${bin(bb, 8)}. ${op} giver ${v}.`, ref: '2.6' };
+};
+
+
+G.subnet_attr = () => {
+  const n = R(20, 30); const a = [R(10, 192), R(0, 255), R(0, 255), R(0, 255)];
+  const ip = ((a[0] << 24) >>> 0) + (a[1] << 16) + (a[2] << 8) + a[3]; const size = Math.pow(2, 32 - n);
+  const net = Math.floor(ip / size) * size, bc = net + size - 1; const dot = v => [24, 16, 8, 0].map(s => Math.floor(v / Math.pow(2, s)) % 256).join('.');
+  const kind = pick(['net', 'bc', 'first', 'last', 'next']);
+  const val = { net, bc, first: net + 1, last: bc - 1, next: bc + 1 }[kind];
+  const name = { net: 'netværks-ID', bc: 'broadcast-adressen', first: 'første host-adresse', last: 'sidste host-adresse', next: 'næste netværk' }[kind];
+  const q = mc(dot(val), [dot(net), dot(bc), dot(net + 1), dot(bc - 1), dot(bc + 1), dot(ip)].filter(x => x !== dot(val)));
+  return { ...q, ch: 4, t: 'Subnetting', q: `Hvad er ${name} for ${dot(ip)}/${n}?`, ex: `Blokstørrelse 2^${32 - n} = ${size}. Netværk ${dot(net)} … broadcast ${dot(bc)}. Hosts ${dot(net + 1)}–${dot(bc - 1)}, næste net ${dot(bc + 1)}.`, ref: 'Slides L7' };
+};
+G.binsearch = () => {
+  const k = R(3, 20); const n = R(Math.pow(2, k - 1), Math.pow(2, k) - 1); const ans = k; const f = v => v.toLocaleString('da-DK');
+  const q = mc(ans, [ans - 1, ans + 1, Math.ceil(n / 2), n].map(String), () => R(1, 40));
+  return { ...q, ch: 5, t: 'Søgning', q: `En sorteret liste har ${f(n)} elementer. Hvor mange sammenligninger kræver binær søgning højst?`, ex: `Hver sammenligning halverer listen: 2^${k - 1} ≤ ${f(n)} < 2^${k} → højst ${k} sammenligninger (⌊log₂ n⌋ + 1).`, ref: '5.6' };
+};
+G.sortpass = () => {
+  const a = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9].slice(0, R(4, 6))); const algo = pick(['insertion', 'bubble']); const passes = R(1, 2);
+  const b = a.slice();
+  if (algo === 'bubble') { for (let p = 0; p < passes; p++) for (let i = 0; i < b.length - 1 - p; i++) if (b[i] > b[i + 1]) [b[i], b[i + 1]] = [b[i + 1], b[i]]; }
+  else { for (let N = 1; N <= passes; N++) { const piv = b[N]; let j = N - 1; while (j >= 0 && b[j] > piv) { b[j + 1] = b[j]; j--; } b[j + 1] = piv; } }
+  const str = x => '[' + x.join(', ') + ']'; const sorted = a.slice().sort((x, y) => x - y);
+  const alt = a.slice(); [alt[0], alt[alt.length - 1]] = [alt[alt.length - 1], alt[0]];
+  const other = a.slice(); if (algo === 'insertion') { for (let p = 0; p < passes; p++) for (let i = 0; i < other.length - 1 - p; i++) if (other[i] > other[i + 1]) [other[i], other[i + 1]] = [other[i + 1], other[i]]; } else { for (let N = 1; N <= passes; N++) { const piv = other[N]; let j = N - 1; while (j >= 0 && other[j] > piv) { other[j + 1] = other[j]; j--; } other[j + 1] = piv; } }
+  const q = mc(str(b), [str(other), str(sorted), str(a), str(alt)], () => str(shuffle(a)));
+  return { ...q, ch: 5, t: 'Sortering', q: `${algo === 'bubble' ? 'Bubble sort' : 'Insertion sort'} på ${str(a)} (stigende). Hvordan ser listen ud efter ${passes} gennemløb?`, ex: algo === 'bubble' ? 'Bubble sort: sammenlign naboer fra venstre og byt hvis forkert orden; største element ender bagerst hvert gennemløb.' : 'Insertion sort: tag næste element (pivot) og flyt større elementer én plads ned, indtil pivot kan sættes ind.', ref: '5.4 / Slides L10' };
+};
+
+// registry with labels
+window.GENS = [
+  ['tc_encode', "2's complement: kod tal", 1], ['tc_decode', "2's complement: læs mønster", 1], ['tc_overflow', 'Addition og overflow', 1], ['excess', 'Excess-notation', 1],
+  ['float_decode', 'Floating-point: læs', 1], ['float_encode', 'Floating-point: kod', 1], ['float_missing', 'Floating-point: manglende bits', 1],
+  ['base_conv', 'Binær / hex / decimal', 1], ['mem', 'Adresser og hukommelse', 1], ['hamming', 'Hamming-afstand (ikke pensum)', 1, 1], ['hamming_decode', 'Fejlkorrigerende kode (ikke pensum)', 1, 1], ['parity', 'Paritetsbit (ikke pensum)', 1, 1], ['disk', 'Disk-latency (ikke pensum)', 1, 1],
+  ['vole_decode', 'Vole: hvad gør instruktionen', 2], ['vole_type', 'Vole: instruktionstype', 2], ['vole_trace', 'Vole: spor et program', 2], ['jump', 'Vole: JUMP og PC', 2], ['mask', 'Masker (AND/OR/XOR)', 2], ['rotate', 'Rotation', 2],
+  ['subnet_hosts', 'Subnet: antal hosts', 4], ['subnet_mask', 'Subnetmaske', 4], ['subnet_attr', 'Subnet: netværk/broadcast/hosts', 4], ['binsearch', 'Binær søgning: antal sammenligninger', 5], ['sortpass', 'Sortering: gennemløb', 5],
+  ['py_while', 'Python: while-løkker', 'py'], ['py_for', 'Python: for/range', 'py'], ['py_if', 'Python: if/elif', 'py'], ['py_ops', 'Python: operatorer', 'py'],
+].map(([k, label, ch, x]) => ({ k, label, ch, x: !!x }));
+window.genQuestion = function (k) { const q = G[k](); q.id = 'gen-' + k; q.gen = k; return q; };
+window.bitsUtil = { bin, tcEncode, tcDecode, floatVal, floatStr, frac, hex2, hex4 };
+}
