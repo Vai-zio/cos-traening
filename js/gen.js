@@ -373,13 +373,101 @@ G.py_func = () => {
 };
 
 // registry with labels
+// ---- exam-style generators: multi-select, match and order (like the itslearning test) ----
+const ms = (opts, okIdx) => ({ type: 'multi', opts, ok: okIdx, keepOrder: true });
+G.vole_multi = () => {
+  const V = [
+    ['er kontrolinstruktioner (kan ændre programforløbet)', op => op === 11 || op === 12, 'Kun B (JUMP) og C (HALT) styrer programforløbet. Alt andet er dataoverførsel (1–4) eller aritmetik/logik (5–A).'],
+    ['ændrer indholdet af et register (R0–RF)', op => [1, 2, 4, 5, 6, 7, 8, 9, 10].includes(op), '1, 2 og 4 loader/kopierer ind i et register, 5–A skriver resultatet i et register. 3 (STORE) ændrer en hukommelsescelle, B og C ændrer kun PC/stopper.'],
+    ['læser fra eller skriver til hovedhukommelsen (ikke kun registre)', op => op === 1 || op === 3, '1 (LOAD fra celle XY) læser hukommelsen og 3 (STORE) skriver i den. 2 loader en konstant fra selve instruktionen – den rører ikke en celle.'],
+    ['bruger ALU’en til at beregne et resultat', op => op >= 5 && op <= 10, '5–A (ADD, ADDF, OR, AND, XOR, ROTATE) er aritmetik/logik og udføres af ALU’en.'],
+  ];
+  const [txt, f, why] = pick(V);
+  let ins, ok;
+  do {
+    const ops = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]).slice(0, 5);
+    ins = ops.map(o => randIns(o)); ok = ins.map((x, i) => f(x >> 12) ? i : -1).filter(i => i >= 0);
+  } while (!ok.length || ok.length === ins.length);
+  return { ...ms(ins.map(hex4), ok), ch: 2, t: 'Vole', pts: 4, q: `Hvilke af disse Vole-instruktioner ${txt}?`, ex: why + ' Her: ' + ins.map(x => `${hex4(x)} = ${VOLE[x >> 12][0]}`).join(', ') + '.', ref: 'App. C s. 675, 2.2' };
+};
+G.subnet_match = () => {
+  const ns = shuffle([20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]).slice(0, 4);
+  const f = v => v.toLocaleString('da-DK');
+  const pairs = ns.map(n => [`${R(10, 223)}.${R(0, 255)}.${R(0, 255)}.${R(0, 255)}/${n}`, f(Math.pow(2, 32 - n) - 2)]);
+  return { type: 'match', pairs, ch: 4, t: 'Subnetting', pts: 5, q: 'Match hvert subnet med antallet af brugbare host-adresser.', ex: 'Host-bits = 32 − prefix. Hosts = 2^(host-bits) − 2 (netværks- og broadcastadressen kan ikke bruges). ' + ns.map(n => `/${n}: 2^${32 - n} − 2 = ${f(Math.pow(2, 32 - n) - 2)}`).join('; ') + '.', ref: 'Forelæsning 8 (subnetting)' };
+};
+G.py_never = () => {
+  for (;;) {
+    const x = R(1, 20), t1 = R(3, 15), dead = Math.random() < .4, t2 = dead ? t1 + R(1, 4) : R(1, t1 - 1);
+    const k = R(2, 6), m = R(0, 8), z = R(1, 25), w = R(2, 18);
+    const code = `x = ${x}\nif x > ${t1}:\n    print("A")\nelif x > ${t2}:\n    print("B")\nelse:\n    print("C")\n\nfor i in range(${k}):\n    if i == ${m}:\n        print("D")\n\ny = x\nwhile y < ${z}:\n    y = y + 3\n    print("E")\n\nif x % 2 == 0 and x > ${w}:\n    print("F")`;
+    const runs = { A: x > t1, B: !(x > t1) && x > t2, C: !(x > t1) && !(x > t2), D: m < k, E: x < z, F: x % 2 === 0 && x > w };
+    const L = Object.keys(runs); const ok = L.map((l, i) => runs[l] ? -1 : i).filter(i => i >= 0);
+    if (!ok.length || ok.length > 4) continue;
+    const why = [`x = ${x}: ${x > t1 ? `x > ${t1} → A` : x > t2 ? `x > ${t2} → B` : 'ingen af betingelserne → C'} (kun én gren i if/elif/else kører${dead ? `; B kan aldrig køre, for x > ${t2} betyder også x > ${t1}` : ''})`,
+      `range(${k}) giver 0..${k - 1}, så D ${m < k ? 'kører (i = ' + m + ')' : 'kører aldrig'}`, `while: ${x} < ${z} er ${x < z ? 'sand → E kører' : 'falsk fra start → E kører aldrig'}`, `F kræver lige x og x > ${w}: ${runs.F ? 'opfyldt' : 'ikke opfyldt'}`];
+    return { ...ms(L.map(l => `print("${l}")`), ok), ch: 'py', t: 'Betingelser', pts: 4, q: 'Hvilke print-sætninger bliver ALDRIG udført, når programmet køres?', code, ex: why.join('. ') + '.', ref: '1.8 + wikibooks' };
+  }
+};
+G.py_bitwise = () => {
+  const a = R(1, 15), b = R(1, 15);
+  const E = { [`${a} | ${b}`]: a | b, [`${a} & ${b}`]: a & b, [`${a} ^ ${b}`]: a ^ b, [`${a} and ${b}`]: b, [`${a} or ${b}`]: a, [`${a} + ${b}`]: a + b, [`${a} << 1`]: a << 1, [`${b} >> 1`]: b >> 1 };
+  const keys = shuffle(Object.keys(E)).slice(0, 5); const V = E[pick(keys)];
+  const ok = keys.map((k, i) => E[k] === V ? i : -1).filter(i => i >= 0);
+  return { ...ms(keys, ok), ch: 'py', t: 'Operatorer', pts: 4, q: `Hvilke af disse Python-udtryk giver værdien ${V}?`, ex: `${a} = ${bin(a, 4)}, ${b} = ${bin(b, 4)}. | er bitvis OR, & bitvis AND, ^ bitvis XOR (ikke potens!). "and" giver sidste værdi hvis begge er sande (${b}), "or" giver første sande (${a}). ` + keys.map(k => `${k} = ${E[k]}`).join(', ') + '.', ref: '1.8, 2.4' };
+};
+G.tc_range = () => {
+  const n = pick([4, 6, 8, 8]); const lo = -(1 << (n - 1)), hi = (1 << (n - 1)) - 1;
+  const cand = shuffle([lo, hi, lo - 1, hi + 1, R(lo + 1, -1), R(1, hi - 1), hi * 2, -(hi + 2) * 2]).filter((v, i, a) => a.indexOf(v) === i).slice(0, 5);
+  const ok = cand.map((v, i) => v >= lo && v <= hi ? i : -1).filter(i => i >= 0);
+  if (!ok.length || ok.length === cand.length) return G.tc_range();
+  return { ...ms(cand.map(String), ok), ch: 1, t: "2's complement", pts: 3, q: `Hvilke af disse tal kan repræsenteres i ${n}-bit 2's complement?`, ex: `n bits giver området −2^(n−1) … 2^(n−1) − 1, altså ${lo} … ${hi}. Der er ét negativt tal mere end positivt.`, ref: '1.6 s. 70' };
+};
+G.order_values = () => {
+  const vals = []; while (vals.length < 4) { const v = R(5, 250); if (!vals.includes(v)) vals.push(v); }
+  const fmt = shuffle(['hex', 'bin', 'dec', pick(['hex', 'bin'])]);
+  const show = (v, f) => f === 'hex' ? hex2(v) : f === 'bin' ? bin(v, 8) : String(v);
+  const items0 = vals.map((v, i) => [v, show(v, fmt[i])]);
+  const items = items0.slice().sort((p, q) => p[0] - q[0]).map(p => p[1]);
+  return { type: 'order', items, ch: 1, t: 'Binære tal', pts: 2, q: 'Sortér tallene fra mindst til størst (binær er uden fortegn).', ex: items0.slice().sort((p, q) => p[0] - q[0]).map(p => `${p[1]} = ${p[0]}`).join(' < ') + '.', ref: '1.5 s. 63, 1.1' };
+};
+const CODEALG = [
+  ['s = 0\nfor i in range(1, n + 1):\n    s = s + i\nprint(s)', 'Summen af tallene 1 til n'],
+  ['i = y + 1\nc = 0\nwhile c < x:\n    if i % 2 == 0:\n        print(i)\n        c = c + 1\n    i = i + 1', 'Print de næste x lige tal efter y'],
+  ['for i in range(x):\n    print(y + 2 * i)', 'Print x tal startende i y, med spring på 2'],
+  ['m = L[0]\nfor v in L:\n    if v > m:\n        m = v\nprint(m)', 'Find det største tal i listen'],
+  ['r = 1\nfor i in range(2, n + 1):\n    r = r * i\nprint(r)', 'Beregn n! (fakultet)'],
+  ['while n > 0:\n    print(n)\n    n = n - 1', 'Tæl ned fra n til 1'],
+  ['c = 0\nfor v in L:\n    if v == x:\n        c = c + 1\nprint(c)', 'Tæl hvor mange gange x står i listen'],
+  ['while b != 0:\n    a, b = b, a % b\nprint(a)', 'Største fælles divisor (Euklid)'],
+  ['print(s[::-1])', 'Print strengen baglæns'],
+  ['for i in range(len(L)):\n    if L[i] == x:\n        print(i)\n        break', 'Lineær søgning: print første indeks hvor x findes'],
+];
+G.code_match = () => {
+  const p = shuffle(CODEALG).slice(0, 4);
+  return { type: 'match', pairs: p.map(x => [x[0], x[1]]), ch: 'py', t: 'Algoritme ↔ kode', pts: 5, q: 'Match hvert stykke Python-kode med den algoritme det udfører.', ex: 'Spor koden med små tal (fx n = 3, x = 2, y = 5) i hovedet eller i Thonny, og se hvad der bliver printet. Kig efter: hvad tæller/akkumulerer variablen, og hvornår stopper løkken?', ref: '5.2, 1.8' };
+};
+G.fetch_order = () => {
+  const V = [
+    ['Sæt maskincyklussens trin i rækkefølge (start med at hente instruktionen).', ['Kopiér instruktionen fra cellen PC peger på til IR', 'Læg 2 til PC', 'Afkod bitmønstret i IR (op-code + operander)', 'Udfør instruktionen (fx ALU-operation eller JUMP)'], 'Fetch: IR får instruktionen FØRST, derefter øges PC med 2. Så decode, så execute. En JUMP ændrer PC igen i execute-fasen.', '2.3 s. 117'],
+    ['Sæt boot-processen i rækkefølge.', ['Strøm på: CPU starter i ROM (BIOS/UEFI)', 'Boot loader i ROM kører selvtest og finder bootdisken', 'Boot loader kopierer OS-kernen fra disk til RAM', 'CPU hopper til OS-kernen, som starter systemprocesser'], 'RAM er tom ved opstart, så det første program må ligge i ikke-flygtig ROM. Det henter OS’et ind i RAM og overlader styringen.', '3.2 s. 166'],
+    ['Sæt TCP/IP-lagene i rækkefølge, fra øverst (tættest på brugeren) til nederst.', ['Application', 'Transport', 'Network', 'Link', 'Physical'], 'Application (HTTP), Transport (TCP/UDP, porte), Network (IP, routing), Link (MAC, frames), Physical (signaler).', '4.4 s. 239'],
+    ['Sæt kaldene i en TCP-server i den rigtige rækkefølge.', ['socket()', 'bind()', 'listen()', 'accept()', 'recv()/send()', 'close()'], 'Serveren skal binde til en adresse+port, lytte, acceptere en klient og så kommunikere. Klienten bruger connect() i stedet for bind/listen/accept.', 'Forelæsning 8 (sockets)'],
+    ['Sæt Polyas problemløsningsfaser i rækkefølge.', ['Forstå problemet', 'Lav en plan', 'Udfør planen', 'Evaluér løsningen'], 'Polya: forstå → planlæg → udfør → se tilbage (evaluér).', '5.3 s. 279'],
+    ['Sæt processens tilstande i rækkefølge for en proces der venter på I/O én gang.', ['New', 'Ready', 'Running', 'Waiting', 'Ready', 'Running', 'Terminated'].filter((x, i, a) => a.indexOf(x) === i), 'New → Ready → Running → (Waiting på I/O → Ready → Running) → Terminated.', 'Forelæsning 6'],
+  ];
+  const [q, items, ex, ref] = pick(V);
+  const ch = ref.startsWith('2') ? 2 : ref.startsWith('3') || ref.includes('6') ? 3 : ref.startsWith('5') ? 5 : 4;
+  return { type: 'order', items, ch, t: 'Rækkefølge', pts: 2, q, ex, ref };
+};
+
 window.GENS = [
   ['tc_encode', "2's complement: kod tal", 1], ['tc_decode', "2's complement: læs mønster", 1], ['tc_overflow', 'Addition og overflow', 1], ['excess', 'Excess-notation', 1],
   ['float_decode', 'Floating-point: læs', 1], ['float_encode', 'Floating-point: kod', 1], ['float_missing', 'Floating-point: manglende bits', 1],
   ['base_conv', 'Binær / hex / decimal', 1], ['logic', 'Logiske gates: regn udtryk', 1], ['demorgan', 'De Morgans love', 1], ['ascii', 'ASCII ↔ hex', 1], ['mem', 'Adresser og hukommelse', 1], ['hamming', 'Hamming-afstand (ikke pensum)', 1, 1], ['hamming_decode', 'Fejlkorrigerende kode (ikke pensum)', 1, 1], ['parity', 'Paritetsbit (ikke pensum)', 1, 1], ['disk', 'Disk-latency (ikke pensum)', 1, 1],
   ['vole_decode', 'Vole: hvad gør instruktionen', 2], ['vole_type', 'Vole: instruktionstype', 2], ['vole_encode', 'Vole: find instruktionen', 2], ['vole_trace', 'Vole: spor et program', 2], ['jump', 'Vole: JUMP og PC', 2], ['mask', 'Masker (AND/OR/XOR)', 2], ['rotate', 'Rotation', 2],
   ['subnet_hosts', 'Subnet: antal hosts', 4], ['subnet_mask', 'Subnetmaske', 4], ['subnet_attr', 'Subnet: netværk/broadcast/hosts', 4], ['binsearch', 'Binær søgning: antal sammenligninger', 5], ['sortpass', 'Sortering: gennemløb', 5],
-  ['py_while', 'Python: while-løkker', 'py'], ['py_for', 'Python: for/range', 'py'], ['py_if', 'Python: if/elif', 'py'], ['py_ops', 'Python: operatorer', 'py'], ['py_str', 'Python: strenge og indeks', 'py'], ['py_nested', 'Python: løkker i løkker', 'py'], ['py_func', 'Python: funktioner og rekursion', 'py'], ['gloss_term', 'Begreber: definition → begreb', 'g'], ['gloss_def', 'Begreber: begreb → definition', 'g'],
+  ['py_while', 'Python: while-løkker', 'py'], ['py_for', 'Python: for/range', 'py'], ['py_if', 'Python: if/elif', 'py'], ['py_ops', 'Python: operatorer', 'py'], ['py_str', 'Python: strenge og indeks', 'py'], ['py_nested', 'Python: løkker i løkker', 'py'], ['py_func', 'Python: funktioner og rekursion', 'py'], ['vole_multi', 'Vole: hvilke instruktioner…? (flere svar)', 2], ['subnet_match', 'Subnet: match til antal hosts', 4], ['py_never', 'Python: hvilke prints kører aldrig?', 'py'], ['py_bitwise', 'Python: | & ^ and or (flere svar)', 'py'], ['tc_range', "2's complement: hvilke tal kan repræsenteres?", 1], ['order_values', 'Sortér hex/binær/decimal', 1], ['code_match', 'Match kode med algoritme', 'py'], ['fetch_order', 'Rækkefølge: cyklus, boot, lag, sockets', 2], ['gloss_term', 'Begreber: definition → begreb', 'g'], ['gloss_def', 'Begreber: begreb → definition', 'g'],
 ].map(([k, label, ch, x]) => ({ k, label, ch, x: !!x }));
 window.genQuestion = function (k, arg) { const q = G[k](arg); q.id = 'gen-' + k; q.gen = k; return q; };
 window.bitsUtil = { bin, tcEncode, tcDecode, floatVal, floatStr, frac, hex2, hex4 };

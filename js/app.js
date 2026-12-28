@@ -16,6 +16,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const view = document.getElementById('view');
 const DAY = 864e5;
+const pick = a => a[Math.floor(Math.random() * a.length)];
 const BANK = window.QB.filter(q => !q.x);
 const GENS = window.GENS.filter(g => !g.x);
 
@@ -51,6 +52,8 @@ function score(q, a) {
   if (q.type === 'order') { let s = 0; a.forEach((it, i) => { if (it === q.items[i]) s++; }); return s / q.items.length; }
   return 0;
 }
+// points like the itslearning test: easy single 3, code/multi 4, match 5, order 2
+const ptsOf = q => q.pts || (q.type === 'match' ? 5 : q.type === 'order' ? 2 : q.type === 'multi' ? 4 : q.code ? 4 : 3);
 // prepare a question instance (shuffle options once, keep mapping)
 function inst(q) {
   q = { ...q };
@@ -70,7 +73,7 @@ function qHTML(q, ans, reveal) {
     q.opts.forEach((o, i) => {
       const on = q.type === 'multi' ? (ans || []).includes(i) : ans === i;
       const cls = reveal ? (q.ok.includes(i) ? ' right' : on ? ' wrong' : '') : '';
-      h += `<label class="opt${on ? ' sel' : ''}${cls}"><input type="${q.type === 'multi' ? 'checkbox' : 'radio'}" name="o" value="${i}" ${on ? 'checked' : ''} ${reveal ? 'disabled' : ''}><span>${esc(o)}</span></label>`;
+      h += `<label class="opt${on ? ' sel' : ''}${cls}"><input type="${q.type === 'multi' ? 'checkbox' : 'radio'}" name="o" value="${i}" ${on ? 'checked' : ''} ${reveal ? 'disabled' : ''}>${o.includes('\n') ? `<pre><code>${esc(o)}</code></pre>` : `<span>${esc(o)}</span>`}</label>`;
     });
     h += '</div>';
   } else if (q.type === 'match') {
@@ -78,7 +81,7 @@ function qHTML(q, ans, reveal) {
     q.pairs.forEach((p, i) => {
       const cur = ans ? ans[i] : '';
       const mark = reveal ? (cur === p[1] ? ' ✓' : ` ✗ rigtigt: ${esc(p[1])}`) : '';
-      h += `<div class="matchrow"><span>${esc(p[0])}</span><span><select data-i="${i}" ${reveal ? 'disabled' : ''} aria-label="Match for ${esc(p[0])}"><option value="">– vælg –</option>${q.rights.map(r => `<option ${cur === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select><span class="small">${mark}</span></span></div>`;
+      h += `<div class="matchrow">${p[0].includes('\n') ? `<pre><code>${esc(p[0])}</code></pre>` : `<span>${esc(p[0])}</span>`}<span><select data-i="${i}" ${reveal ? 'disabled' : ''} aria-label="Match for ${esc(p[0])}"><option value="">– vælg –</option>${q.rights.map(r => `<option ${cur === r ? 'selected' : ''}>${esc(r)}</option>`).join('')}</select><span class="small">${mark}</span></span></div>`;
     });
   } else if (q.type === 'order') {
     const list = ans || q.start;
@@ -166,7 +169,7 @@ function todaysItems(n = 20) {
 }
 
 // ---------- mock exam ----------
-const MIX = { 0: 1, 1: 6, 2: 6, 3: 5, 4: 7, 5: 3, py: 2 };
+const MIX = { 0: 1, 1: 6, 2: 5, 3: 4, 4: 6, 5: 3, py: 5 };
 function buildExam() {
   const qs = [];
   for (const c of CHS) {
@@ -175,14 +178,16 @@ function buildExam() {
     for (const q of pool.slice(0, MIX[c] - nGen)) qs.push(q);
     for (let k = 0; k < nGen; k++) qs.push(window.genQuestion(gens[Math.floor(Math.random() * gens.length)].k));
   }
-  const ex = shuffle(qs).slice(0, 28); for (let k = 0; k < 2; k++) ex.push(window.genQuestion(Math.random() < .5 ? 'gloss_term' : 'gloss_def'));
+  // like the real test: always some multi-select, matching and ordering questions
+  const fmt = shuffle(['vole_multi', 'py_never', 'code_match', 'subnet_match', 'fetch_order', pick(['py_bitwise', 'tc_range', 'order_values'])]).map(k => window.genQuestion(k));
+  const ex = fmt.concat(shuffle(qs).slice(0, 23)); ex.push(window.genQuestion(Math.random() < .5 ? 'gloss_term' : 'gloss_def'));
   return shuffle(ex).map(inst);
 }
 function examView() {
   let ex = store.get('cos-exam-cur', null);
   if (!ex) {
     const hist = store.get('cos-exam-hist', []);
-    view.innerHTML = `<h1>Eksamenssimulering</h1><p class="lead">30 spørgsmål, 90 minutter (3 min pr. spørgsmål) – som den rigtige eksamen. Du får ingen feedback undervejs. Du kan springe over og vende tilbage, og markere spørgsmål. Pointgivning: delpoint ved flere rigtige svar, og forkerte valg trækker fra.</p>
+    view.innerHTML = `<h1>Eksamenssimulering</h1><p class="lead">30 spørgsmål, 90 minutter (3 min pr. spørgsmål) – som den rigtige eksamen. Du får ingen feedback undervejs. Du kan springe over og vende tilbage, og markere spørgsmål. Point som på itslearning: 2–5 point pr. spørgsmål (svære kode-, match- og flervalgsspørgsmål giver mest). Delpoint ved flere rigtige svar, og forkerte valg trækker fra.</p>
       <div class="plane"><h3>Brug det som til eksamen</h3><ul><li>Hav dine noter, Vole-simulatoren og Thonny klar – de er tilladte hjælpemidler. Ingen lommeregner.</li><li>Tag de nemme først, markér de svære og kom tilbage.</li><li>Ved "vælg alle rigtige": vælg kun de muligheder du er sikker på.</li></ul></div>
       <button class="pri" id="st">Start eksamen</button>
       ${hist.length ? `<h2>Tidligere forsøg</h2><div class="bars">${hist.slice(-8).reverse().map(h => `<div class="bar"><span>${new Date(h.t).toLocaleDateString('da-DK')} ${new Date(h.t).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })}</span><span class="tr"><i class="y" style="width:${h.pct}%"></i></span><span>${h.pct} %</span></div>`).join('')}</div>` : ''}`;
@@ -191,7 +196,7 @@ function examView() {
   }
   const draw = () => {
     const q = ex.qs[ex.cur]; const left = Math.max(0, ex.start + 90 * 60e3 - Date.now());
-    view.innerHTML = `<div class="row" style="justify-content:space-between"><h2 style="margin:0">Spørgsmål ${ex.cur + 1} af 30</h2><span class="timer" id="tm"></span></div>
+    view.innerHTML = `<div class="row" style="justify-content:space-between"><h2 style="margin:0">Spørgsmål ${ex.cur + 1} af 30 <span class="small mute">· ${ptsOf(q)} point</span></h2><span class="timer" id="tm"></span></div>
       <div class="qnav">${ex.qs.map((x, i) => `<button class="${answered(x, ex.ans[i]) ? 'ans' : ''}${i === ex.cur ? ' cur' : ''}${ex.flag[i] ? ' flag' : ''}" data-go="${i}">${i + 1}${ex.flag[i] ? '⚑' : ''}</button>`).join('')}</div>
       <div class="qwrap"><div id="qb">${qHTML(q, ex.ans[ex.cur], false)}</div>
       <div class="row"><button id="pv" ${ex.cur ? '' : 'disabled'}>← Forrige</button><button class="pri" id="nx">${ex.cur < 29 ? 'Næste →' : 'Til aflevering'}</button><button id="fl">${ex.flag[ex.cur] ? 'Fjern markering' : 'Markér ⚑'}</button><button id="sub">Aflever</button></div></div>`;
@@ -215,15 +220,15 @@ function examView() {
   const submit = () => {
     clearInterval(timer);
     const res = ex.qs.map((q, i) => ({ q, a: ex.ans[i], f: score(q, ex.ans[i]) }));
-    const tot = res.reduce((s, r) => s + r.f, 0); const pct = Math.round(100 * tot / 30);
+    const tot = res.reduce((s, r) => s + r.f * ptsOf(r.q), 0), max = res.reduce((s, r) => s + ptsOf(r.q), 0); const pct = Math.round(100 * tot / max);
     res.forEach(r => { if (answered(r.q, r.a)) record(keyOf(r.q), r.f); });
     const hist = store.get('cos-exam-hist', []); hist.push({ t: Date.now(), pct, mins: Math.round((Date.now() - ex.start) / 60e3) }); store.set('cos-exam-hist', hist);
     store.set('cos-exam-cur', null);
-    const per = {}; res.forEach(r => { const c = r.q.ch; per[c] = per[c] || { s: 0, n: 0 }; per[c].s += r.f; per[c].n++; });
-    view.innerHTML = `<h1>Resultat</h1><div class="hero"><div><p class="score">${pct} %</p><p class="lead">${tot.toFixed(2).replace('.', ',')} af 30 point · ${Math.round((Date.now() - ex.start) / 60e3)} min brugt</p></div>
+    const per = {}; res.forEach(r => { const c = r.q.ch; per[c] = per[c] || { s: 0, n: 0 }; per[c].s += r.f * ptsOf(r.q); per[c].n += ptsOf(r.q); });
+    view.innerHTML = `<h1>Resultat</h1><div class="hero"><div><p class="score">${pct} %</p><p class="lead">${(Math.round(tot * 100) / 100).toString().replace('.', ',')} af ${max} point · ${Math.round((Date.now() - ex.start) / 60e3)} min brugt</p></div>
       <div class="bars">${CHS.filter(c => per[c]).map(c => `<div class="bar"><span>${esc(CH[c])}</span><span class="tr"><i class="${per[c].s / per[c].n < .6 ? 'y' : ''}" style="width:${Math.round(100 * per[c].s / per[c].n)}%"></i></span><span>${Math.round(100 * per[c].s / per[c].n)} %</span></div>`).join('')}</div></div>
       <p class="small mute">Gule søjler = under 60 %: start der i morgen. Forkerte spørgsmål er lagt i din repetitionskø.</p>
-      <h2>Gennemgang</h2>${res.map((r, i) => `<div class="card" style="margin:12px 0"><p class="small mute">${i + 1}. ${esc(CH[r.q.ch])} · ${esc(r.q.t || '')}</p>${qHTML(r.q, r.a, true)}${fbHTML(r.q, r.f)}</div>`).join('')}
+      <h2>Gennemgang</h2>${res.map((r, i) => `<div class="card" style="margin:12px 0"><p class="small mute">${i + 1}. ${esc(CH[r.q.ch])} · ${esc(r.q.t || '')} · ${(Math.round(r.f * ptsOf(r.q) * 100) / 100).toString().replace('.', ',')} af ${ptsOf(r.q)} point</p>${qHTML(r.q, r.a, true)}${fbHTML(r.q, r.f)}</div>`).join('')}
       <a href="#home"><button class="pri">Til overblikket</button></a>`;
     window.scrollTo(0, 0);
   };
@@ -294,14 +299,14 @@ async function notesIndex() {
 }
 
 // ---------- practice setup ----------
-function practiceStart(chs, mixGen, n = 15) {
-  let items = shuffle(BANK.filter(q => chs.includes(q.ch)));
+function practiceStart(chs, mixGen, n = 15, extra = false) {
+  let items = shuffle((extra ? window.QB : BANK).filter(q => chs.includes(q.ch)));
   // weak/unseen first
   items.sort((a, b) => ((P[a.id] || { box: -1 }).box) - ((P[b.id] || { box: -1 }).box));
   items = items.slice(0, n);
   const gch = chs.filter(c => typeof c === 'number' && c >= 1); for (let k = 0; k < Math.round(n / 6) && gch.length; k++) items.push({ genKey: Math.random() < .5 ? 'gloss_term' : 'gloss_def', arg: gch[Math.floor(Math.random() * gch.length)] });
   if (mixGen) { const gs = GENS.filter(g => chs.includes(g.ch)); for (let k = 0; k < Math.round(n / 3) && gs.length; k++) items.push({ genKey: gs[Math.floor(Math.random() * gs.length)].k }); }
-  session('Øv ' + chs.map(c => CH[c]).join(', '), shuffle(items), { again: () => practiceStart(chs, mixGen, n) });
+  session('Øv ' + chs.map(c => CH[c]).join(', '), shuffle(items), { again: () => practiceStart(chs, mixGen, n, extra) });
 }
 function practiceView() {
   const sel = new Set(store.get('cos-sel', [1, 2]));
@@ -309,12 +314,13 @@ function practiceView() {
     view.innerHTML = `<h1>Øv emner</h1><p class="lead">Vælg kapitler. Du får spørgsmål med det samme svar og forklaring – de svageste og usete først. Bland kapitler (interleaving): det føles sværere, men giver bedre hukommelse.</p>
       <div class="pills" id="pl">${CHS.map(c => `<span class="pill ${sel.has(c) ? 'on' : ''}" data-c="${c}" role="checkbox" aria-checked="${sel.has(c)}" tabindex="0">${esc(CH[c])} <span class="small">${mastery(c).pct} %</span></span>`).join('')}</div>
       <div class="row" style="margin:16px 0"><label><input type="checkbox" id="mg" checked style="min-height:auto"> Bland regneøvelser ind</label>
+      <label><input type="checkbox" id="xp" style="min-height:auto"> Medtag ikke-pensum (1.3, billeder/lyd, 1.9–1.10)</label>
       <label>Antal <select id="nq"><option>10</option><option selected>15</option><option>25</option><option value="999">Alle</option></select></label>
       <button class="pri" id="go">Start</button></div>
       <h2>Emner i spørgsmålsbanken</h2><div class="grid">${CHS.map(c => { const ts = {}; BANK.filter(q => q.ch === c).forEach(q => ts[q.t] = (ts[q.t] || 0) + 1); return `<div class="card"><h3>${esc(CH[c])}</h3><p class="small">${Object.entries(ts).map(([t, k]) => `<a href="#oev" data-t="${esc(t)}" data-ch="${c}">${esc(t)}</a> (${k})`).join(' · ')}</p></div>`; }).join('')}</div>`;
     view.querySelector('#pl').onclick = e => { const p = e.target.closest('.pill'); if (!p) return; const c = p.dataset.c === 'py' ? 'py' : +p.dataset.c; sel.has(c) ? sel.delete(c) : sel.add(c); store.set('cos-sel', [...sel]); draw(); };
     view.querySelector('#pl').onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.target.click(); } };
-    view.querySelector('#go').onclick = () => { if (!sel.size) return; practiceStart([...sel], view.querySelector('#mg').checked, +view.querySelector('#nq').value); };
+    view.querySelector('#go').onclick = () => { if (!sel.size) return; practiceStart([...sel], view.querySelector('#mg').checked, +view.querySelector('#nq').value, view.querySelector('#xp').checked); };
     view.querySelectorAll('[data-t]').forEach(a => a.onclick = e => { e.preventDefault(); const c = a.dataset.ch === 'py' ? 'py' : +a.dataset.ch; session('Emne: ' + a.dataset.t, shuffle(BANK.filter(q => q.ch === c && q.t === a.dataset.t))); });
   };
   draw();
@@ -326,6 +332,35 @@ function genView() {
     <details class="co" style="margin-top:20px"><summary>Ikke pensum (kun til baggrund)</summary><div class="row">${window.GENS.filter(g => g.x).map(g => `<button data-g="${g.k}">${esc(g.label)}</button>`).join('')}</div></details>`;
   view.onclick = e => { const b = e.target.closest('[data-g]'); if (!b) return; view.onclick = null; const k = b.dataset.g; const lbl = window.GENS.find(g => g.k === k).label; session(lbl, Array.from({ length: 10 }, () => ({ genKey: k })), { noRequeue: true, again: () => { location.hash = '#regn'; } }); };
   view.querySelector('#mix').onclick = e => { e.stopPropagation(); view.onclick = null; session('Blandede regneøvelser', Array.from({ length: 15 }, () => ({ genKey: GENS[Math.floor(Math.random() * GENS.length)].k })), { noRequeue: true }); };
+}
+
+
+// ---------- lectures: what each lecture covered (from the lecture plans) ----------
+const LECT = [
+  { n: 1, title: 'Intro, kap. 0 og bits', secs: '0.1–0.4, 1.1', note: 'k0', topics: [[0, '*'], [1, 'Boolske operationer'], [1, 'Flip-flops'], [1, 'Hexadecimal']], gens: ['logic', 'demorgan'] },
+  { n: 2, title: 'Repræsentation af data', secs: '1.1, 1.2, 1.4 (tekst og tal), 1.5–1.7 grundigt', note: 'k1', topics: [[1, 'Binære tal'], [1, "2's complement"], [1, 'Excess-notation'], [1, 'Floating-point'], [1, 'Overflow'], [1, 'Tekst'], [1, 'Hukommelse'], [1, 'Adder']], gens: ['tc_encode', 'tc_decode', 'tc_overflow', 'tc_range', 'excess', 'float_decode', 'float_encode', 'float_missing', 'base_conv', 'ascii', 'mem', 'order_values'] },
+  { n: 3, title: 'Opsamling kap. 1 + intro til Python', secs: '1.1–1.7 (ikke 1.3), 1.8; 1.9–1.10 er ikke pensum', note: 'py', topics: [['py', '*'], [1, 'Python-fejl'], [1, 'Fortolkning']], gens: ['py_while', 'py_for', 'py_if', 'py_ops', 'py_str', 'py_nested', 'py_func', 'py_never', 'py_bitwise', 'code_match'] },
+  { n: 4, title: 'CPU, maskinsprog og Vole', secs: '2.1–2.4 + App. C (bitvise operationer i detaljer)', note: 'k2', topics: [[2, 'Arkitektur'], [2, 'Maskinsprog'], [2, 'Maskincyklus'], [2, 'Vole'], [2, 'Logiske operationer'], [2, 'Rotation og shift']], gens: ['vole_decode', 'vole_type', 'vole_encode', 'vole_trace', 'vole_multi', 'jump', 'mask', 'rotate', 'fetch_order'] },
+  { n: 5, title: 'Perifere enheder og andre arkitekturer (PA1)', secs: '2.5–2.7', note: 'k2', topics: [[2, 'I/O'], [2, 'Andre arkitekturer']], gens: [] },
+  { n: 6, title: 'Operativsystemer', secs: '3.1 (skim), 3.2, 3.3 grundigt, 3.4, 3.5 (skim); boot i detaljer', note: 'k3', topics: [[3, '*']], gens: [] },
+  { n: 7, title: 'Netværk og internettet', secs: '4.1–4.2 + NAT, DHCP, DNS, subnetting', note: 'k4', topics: [[4, 'Netværkstyper'], [4, 'Netværksudstyr'], [4, 'Protokoller'], [4, 'Kommunikation'], [4, 'Internettet'], [4, 'IP-adresser'], [4, 'NAT og DHCP'], [4, 'Subnetting'], [4, 'Distribuerede systemer']], gens: ['subnet_hosts', 'subnet_mask', 'subnet_attr', 'subnet_match'] },
+  { n: 8, title: 'WWW, internetprotokoller, TCP/UDP i Python', secs: '4.3 (HTML/XML), 4.4, 4.5 grundigt + sockets', note: 'k4', topics: [[4, 'WWW'], [4, 'HTTP'], [4, 'TCP/IP'], [4, 'Sockets'], [4, 'Applikationer'], [4, 'Sikkerhed']], gens: [] },
+  { n: 9, title: 'Algoritmer: definition, repræsentation, problemløsning', secs: '5.1–5.3', note: 'k5', topics: [[5, 'Algoritmer'], [5, 'Repræsentation'], [5, 'Problemløsning'], [5, 'Euklid'], ['py', 'Algoritme ↔ kode']], gens: ['code_match'] },
+  { n: 10, title: 'Iterative og rekursive algoritmer + miniprojekt', secs: '5.4, 5.5, overblik over 5.6; bubble/merge sort, lineær/binær søgning', note: 'k5', topics: [[5, 'Løkker'], [5, 'Rekursion'], [5, 'Sortering'], [5, 'Søgning'], [5, 'Effektivitet'], [5, 'Pre/postconditions'], [5, 'Verifikation']], gens: ['binsearch', 'sortpass'] },
+  { n: 11, title: 'Miniprojekt (intet nyt stof)', secs: '–', topics: [], gens: [] },
+  { n: 12, title: 'Opsamling og PA2 (eksamensformat)', secs: 'alt ovenfor', topics: [], gens: [], all: true },
+];
+const inLect = (L, q) => L.topics.some(([c, t]) => q.ch === c && (t === '*' || q.t === t));
+function lectView() {
+  view.innerHTML = `<h1>Lektioner</h1><p class="lead">Pensum følger lektionsplanerne (L1–L12). Hver lektion viser afsnit i bogen, hvor meget du kan, og en knap der øver netop den lektion. Ikke pensum: 1.3, billeder og lyd i 1.4, 1.9–1.10 og kapitel 6–12.</p>
+    ${LECT.map(L => { const qs = L.all ? BANK : BANK.filter(q => inLect(L, q)); const seen = qs.filter(q => P[q.id]); const pct = qs.length ? Math.round(100 * qs.reduce((s, q) => s + (P[q.id] ? P[q.id].box / 5 : 0), 0) / qs.length) : 0;
+      const tps = [...new Set(qs.map(q => q.t))];
+      return `<div class="lect"><h3>Lektion ${L.n}: ${esc(L.title)}</h3><p class="small">Bog: ${esc(L.secs)}${L.note ? ` · <a href="#note-${L.note}">Noter</a>` : ''}</p>
+      ${qs.length ? `<p class="small mute">${qs.length} spørgsmål${L.gens.length ? ` + ${L.gens.length} typer regneøvelser` : ''} · set ${seen.length} · beherskelse ${pct} %${L.all ? '' : ' · emner: ' + tps.map(esc).join(', ')}</p><button data-l="${L.n}">${L.all ? 'Tag en eksamenssimulering' : 'Øv lektion ' + L.n}</button>` : ''}</div>`; }).join('')}`;
+  view.onclick = e => { const b = e.target.closest('[data-l]'); if (!b) return; const L = LECT.find(x => x.n === +b.dataset.l); if (L.all) { location.hash = '#eksamen'; return; }
+    view.onclick = null; let items = shuffle(BANK.filter(q => inLect(L, q))); items.sort((a, b) => ((P[a.id] || { box: -1 }).box) - ((P[b.id] || { box: -1 }).box)); items = items.slice(0, 15);
+    for (let k = 0; k < 5 && L.gens.length; k++) items.push({ genKey: pick(L.gens) });
+    session('Lektion ' + L.n + ': ' + L.title, shuffle(items), { again: () => { location.hash = '#lektioner'; } }); };
 }
 
 // ---------- key terms (flashcards) ----------
@@ -429,6 +464,7 @@ function route() {
   if (h === 'home') homeView();
   else if (h === 'dagens') { const t = todaysItems(); session('Dagens træning', t.items, { again: () => session('Dagens træning', todaysItems().items) }); }
   else if (h === 'oev') practiceView();
+  else if (h === 'lektioner') lectView();
   else if (h === 'regn') genView();
   else if (h === 'eksamen') examView();
   else if (h === 'noter') notesIndex();

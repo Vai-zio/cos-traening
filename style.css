@@ -150,3 +150,7 @@ mark{background:var(--acc);color:var(--accInk)}
 .top nav{flex:1}
 .bitrow button{width:auto;flex:1 0 30px;max-width:48px}
 @media(max-width:600px){.top{gap:8px}.top nav a{padding:16px 8px}}
+.opt pre,.matchrow pre{margin:0;flex:1;min-width:0;font-size:.85rem;overflow-x:auto}
+.opt pre code{font-family:'JetBrains Mono',ui-monospace,monospace}
+.lect{border-left:5px solid var(--line);padding-left:14px;margin:18px 0}
+.lect h3{margin:0 0 4px}
