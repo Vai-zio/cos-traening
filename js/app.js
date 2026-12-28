@@ -47,11 +47,16 @@ function score(q, a) {
   if (a == null && q.type === 'order') a = q.start;
   if (a == null) return 0;
   if (q.type === 'single') return a === q.ok[0] ? 1 : 0;
+  if (q.type === 'fill') return normAns(a) === normAns(q.answer) ? 1 : 0;
   if (q.type === 'multi') { let s = 0; for (const i of a) s += q.ok.includes(i) ? 1 : -1; return Math.max(0, s / q.ok.length); }
   if (q.type === 'match') { let s = 0; q.pairs.forEach((p, i) => { if (a[i] === p[1]) s++; }); return s / q.pairs.length; }
   if (q.type === 'order') { let s = 0; a.forEach((it, i) => { if (it === q.items[i]) s++; }); return s / q.items.length; }
   return 0;
 }
+// typed answers: ignore spaces, case, 0x/0b prefixes, thousand dots and decimal comma vs point
+const normAns = v => String(v == null ? '' : v).toLowerCase().replace(/\s+/g, '').replace(/^0[xb](?=[0-9a-f])/, '').replace(/(\d)\.(?=\d{3}(\D|$))/g, '$1').replace(',', '.').replace(/^\+/, '').replace(/−/g, '-').replace(/^['"]|['"]$/g, '');
+const FILLABLE = q => q.opts[q.ok[0]].length <= 24 && !/^(vole_decode|vole_type|tc_overflow|gloss_|demorgan|sortpass|subnet_attr|float_missing|tc_range)/.test(q.gen || 'x');
+const diffOf = q => q.diff || (ptsOf(q) >= 5 ? 'svær' : ptsOf(q) === 4 ? 'middel' : 'let');
 // points like the itslearning test: easy single 3, code/multi 4, match 5, order 2
 const ptsOf = q => q.pts || (q.type === 'match' ? 5 : q.type === 'order' ? 2 : q.type === 'multi' ? 4 : q.code ? 4 : 3);
 // prepare a question instance (shuffle options once, keep mapping)
@@ -76,6 +81,9 @@ function qHTML(q, ans, reveal) {
       h += `<label class="opt${on ? ' sel' : ''}${cls}"><input type="${q.type === 'multi' ? 'checkbox' : 'radio'}" name="o" value="${i}" ${on ? 'checked' : ''} ${reveal ? 'disabled' : ''}>${o.includes('\n') ? `<pre><code>${esc(o)}</code></pre>` : `<span>${esc(o)}</span>`}</label>`;
     });
     h += '</div>';
+  } else if (q.type === 'fill') {
+    h += `<p class="small mute">Skriv svaret (mellemrum og store/små bogstaver er ligegyldige)</p><input type="text" id="fillin" autocomplete="off" spellcheck="false" value="${esc(ans || '')}" ${reveal ? 'disabled' : ''} style="width:100%;max-width:420px;font:600 18px var(--mono);padding:8px" aria-label="Dit svar">`;
+    if (reveal) h += `<p class="small">Rigtigt svar: <b>${esc(q.answer)}</b></p>`;
   } else if (q.type === 'match') {
     h += '<p class="small mute">Vælg det rigtige match for hver linje</p>';
     q.pairs.forEach((p, i) => {
@@ -95,10 +103,12 @@ function qHTML(q, ans, reveal) {
 function readAns(box, q, prev) {
   if (q.type === 'single') { const c = box.querySelector('input[name=o]:checked'); return c ? +c.value : null; }
   if (q.type === 'multi') return [...box.querySelectorAll('input[name=o]:checked')].map(c => +c.value);
+  if (q.type === 'fill') return box.querySelector('#fillin').value;
   if (q.type === 'match') return [...box.querySelectorAll('select[data-i]')].map(s => s.value || null);
   if (q.type === 'order') return prev || q.start.slice();
 }
 function bindQ(box, q, getAns, setAns, onChange) {
+  const fi = box.querySelector('#fillin'); if (fi) { fi.focus(); fi.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); const b = view.querySelector('#ck,#nx'); if (b) b.click(); } }; }
   box.oninput = () => { setAns(readAns(box, q, getAns())); onChange && onChange(); box.querySelectorAll('.opt').forEach(l => l.classList.toggle('sel', l.querySelector('input').checked)); };
   box.onclick = e => {
     const u = e.target.dataset.up, d = e.target.dataset.dn; if (u === undefined && d === undefined) return;
@@ -106,7 +116,7 @@ function bindQ(box, q, getAns, setAns, onChange) {
     [a[i], a[j]] = [a[j], a[i]]; setAns(a); onChange && onChange(true);
   };
 }
-const answered = (q, a) => a != null && (q.type === 'multi' ? a.length > 0 : q.type === 'match' ? a.some(Boolean) : true);
+const answered = (q, a) => a != null && (q.type === 'fill' ? String(a).trim() !== '' : q.type === 'multi' ? a.length > 0 : q.type === 'match' ? a.some(Boolean) : true);
 function fbHTML(q, f) {
   const cls = f >= .999 ? 'ok' : 'no';
   const head = f >= .999 ? 'Rigtigt!' : f > 0 ? `Delvist rigtigt (${Math.round(f * 100)} %)` : 'Ikke rigtigt';
@@ -123,10 +133,11 @@ function session(title, items, opts = {}) {
   const queue = items.slice();
   const next = () => {
     if (i >= queue.length) return finish();
-    const raw = queue[i]; const q = inst(raw.genKey ? window.genQuestion(raw.genKey, raw.arg) : raw);
+    const raw = queue[i]; let q = inst(raw.genKey ? window.genQuestion(raw.genKey, raw.arg) : raw);
+    if (raw.fill && q.type === 'single' && FILLABLE(q)) q = { ...q, type: 'fill', answer: q.opts[q.ok[0]] };
     let a = null, checked = false;
     const draw = () => {
-      view.innerHTML = `<div class="qwrap"><div class="qhead"><span>${esc(title)} · ${i + 1} / ${queue.length}</span><span>${esc(CH[q.ch] || '')} · ${esc(q.t || '')}</span></div>
+      view.innerHTML = `<div class="qwrap"><div class="qhead"><span>${esc(title)} · ${i + 1} / ${queue.length}</span><span>${esc(CH[q.ch] || '')} · ${esc(q.t || '')} · ${diffOf(q)} · ${ptsOf(q)} p</span></div>
         <div id="qb">${qHTML(q, a, checked)}</div><div id="fb">${checked ? fbHTML(q, score(q, a)) : ''}</div>
         <div class="row">${checked ? '<button class="pri" id="nx">Næste →</button>' : '<button class="pri" id="ck">Tjek svar</button><button id="sk">Spring over</button>'}<a href="#home" class="small">Afslut</a>
         <span class="small mute">${total ? `Score: ${Math.round(100 * sum / total)} %` : ''}</span></div></div>`;
@@ -170,43 +181,77 @@ function todaysItems(n = 20) {
 
 // ---------- mock exam ----------
 const MIX = { 0: 1, 1: 6, 2: 5, 3: 4, 4: 6, 5: 3, py: 5 };
-function buildExam() {
-  const qs = [];
-  for (const c of CHS) {
+const FMT = { vole_multi: 2, py_never: 'py', code_match: 'py', subnet_match: 4, fetch_order: 2, py_bitwise: 'py', tc_range: 1, order_values: 1 };
+function buildExam(cfg) {
+  const chs = cfg.chs, n = cfg.n; const qs = [];
+  const tot = chs.reduce((s, c) => s + MIX[c], 0);
+  for (const c of chs) {
+    const want = Math.max(1, Math.round(MIX[c] / tot * 34));
     const pool = shuffle(BANK.filter(q => q.ch === c)); const gens = GENS.filter(g => g.ch === c);
-    const nGen = gens.length ? Math.round(MIX[c] * .3) : 0;
-    for (const q of pool.slice(0, MIX[c] - nGen)) qs.push(q);
-    for (let k = 0; k < nGen; k++) qs.push(window.genQuestion(gens[Math.floor(Math.random() * gens.length)].k));
+    const nGen = gens.length ? Math.round(want * .3) : 0;
+    for (const q of pool.slice(0, want - nGen)) qs.push(q);
+    for (let k = 0; k < nGen; k++) qs.push(window.genQuestion(pick(gens).k));
   }
   // like the real test: always some multi-select, matching and ordering questions
-  const fmt = shuffle(['vole_multi', 'py_never', 'code_match', 'subnet_match', 'fetch_order', pick(['py_bitwise', 'tc_range', 'order_values'])]).map(k => window.genQuestion(k));
-  const ex = fmt.concat(shuffle(qs).slice(0, 23)); ex.push(window.genQuestion(Math.random() < .5 ? 'gloss_term' : 'gloss_def'));
+  const fk = shuffle(Object.keys(FMT).filter(k => chs.includes(FMT[k]))).slice(0, Math.round(n / 5));
+  const ex = fk.map(k => window.genQuestion(k)).concat(shuffle(qs)).slice(0, n - 1);
+  ex.push(window.genQuestion(Math.random() < .5 ? 'gloss_term' : 'gloss_def', pick(chs.filter(c => typeof c === 'number' && c >= 1).concat([1]))));
   return shuffle(ex).map(inst);
 }
+const fmtP = v => (Math.round(v * 100) / 100).toString().replace('.', ',');
 function examView() {
   let ex = store.get('cos-exam-cur', null);
+  if (ex && !ex.cfg) ex.cfg = { mins: 90, n: ex.qs.length, chs: CHS, bonus: 0, practice: false };
   if (!ex) {
     const hist = store.get('cos-exam-hist', []);
-    view.innerHTML = `<h1>Eksamenssimulering</h1><p class="lead">30 spørgsmål, 90 minutter (3 min pr. spørgsmål) – som den rigtige eksamen. Du får ingen feedback undervejs. Du kan springe over og vende tilbage, og markere spørgsmål. Point som på itslearning: 2–5 point pr. spørgsmål (svære kode-, match- og flervalgsspørgsmål giver mest). Delpoint ved flere rigtige svar, og forkerte valg trækker fra.</p>
-      <div class="plane"><h3>Brug det som til eksamen</h3><ul><li>Hav dine noter, Vole-simulatoren og Thonny klar – de er tilladte hjælpemidler. Ingen lommeregner.</li><li>Tag de nemme først, markér de svære og kom tilbage.</li><li>Ved "vælg alle rigtige": vælg kun de muligheder du er sikker på.</li></ul></div>
+    const cfg = store.get('cos-exam-cfg', { mins: 90, n: 30, chs: CHS, bonus: 0, practice: false });
+    const sel = new Set(cfg.chs);
+    view.innerHTML = `<h1>Eksamenssimulering</h1><p class="lead">Standard er som den rigtige eksamen: 30 spørgsmål, 90 minutter, ingen feedback undervejs. Point som på itslearning: 2–5 point pr. spørgsmål. Flere rigtige svar giver delpoint, og forkerte valg trækker fra.</p>
+      <div class="card" style="margin-bottom:16px"><h3>Indstillinger</h3>
+      <div class="row"><label>Tid <select id="cm"><option value="90">90 min (standard)</option><option value="120">120 min (ekstra tid)</option><option value="45">45 min (som PA)</option><option value="0">Ubegrænset</option></select></label>
+      <label>Antal spørgsmål <select id="cn"><option>30</option><option>20</option><option>10</option></select></label>
+      <label>PA1+PA2-bonus <input id="cb" type="number" min="0" max="10" step="0.5" value="${cfg.bonus}" style="width:80px"></label></div>
+      <p class="small mute" style="margin:12px 0 4px">Kapitler</p><div class="pills" id="cc">${CHS.map(c => `<span class="pill ${sel.has(c) ? 'on' : ''}" data-c="${c}" role="checkbox" aria-checked="${sel.has(c)}" tabindex="0">${esc(CH[c])}</span>`).join('')}</div>
+      <label style="display:block;margin-top:12px"><input type="checkbox" id="cp" ${cfg.practice ? 'checked' : ''} style="min-height:auto"> Øvelsestilstand: tjek svaret efter hvert spørgsmål (ikke som til eksamen)</label></div>
+      <div class="plane"><h3>Brug det som til eksamen</h3><ul><li>Hav dine noter, Håndbogen, Vole-simulatoren og Thonny klar. De er tilladte hjælpemidler. Ingen lommeregner.</li><li>Tag de nemme først, markér de svære og kom tilbage.</li><li>Ved "vælg alle rigtige": vælg kun de muligheder du er sikker på.</li></ul></div>
       <button class="pri" id="st">Start eksamen</button>
-      ${hist.length ? `<h2>Tidligere forsøg</h2><div class="bars">${hist.slice(-8).reverse().map(h => `<div class="bar"><span>${new Date(h.t).toLocaleDateString('da-DK')} ${new Date(h.t).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })}</span><span class="tr"><i class="y" style="width:${h.pct}%"></i></span><span>${h.pct} %</span></div>`).join('')}</div>` : ''}`;
-    view.querySelector('#st').onclick = () => { store.set('cos-exam-cur', { qs: buildExam(), ans: {}, flag: {}, cur: 0, start: Date.now() }); examView(); };
+      ${hist.length ? `<h2>Tidligere forsøg</h2><div class="bars">${hist.slice(-8).reverse().map(h => `<div class="bar"><span>${new Date(h.t).toLocaleDateString('da-DK')} ${new Date(h.t).toLocaleTimeString('da-DK', { hour: '2-digit', minute: '2-digit' })}${h.n && h.n !== 30 ? ` · ${h.n} spm.` : ''}</span><span class="tr"><i class="y" style="width:${h.pct}%"></i></span><span>${h.pct} %</span></div>`).join('')}</div>` : ''}`;
+    view.querySelector('#cm').value = String(cfg.mins); view.querySelector('#cn').value = String(cfg.n);
+    view.querySelector('#cc').onclick = e => { const p = e.target.closest('.pill'); if (!p) return; const c = p.dataset.c === 'py' ? 'py' : +p.dataset.c; sel.has(c) ? sel.delete(c) : sel.add(c); p.classList.toggle('on', sel.has(c)); p.setAttribute('aria-checked', sel.has(c)); };
+    view.querySelector('#cc').onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.target.click(); } };
+    view.querySelector('#st').onclick = () => {
+      if (!sel.size) return;
+      const c = { mins: +view.querySelector('#cm').value, n: +view.querySelector('#cn').value, chs: CHS.filter(x => sel.has(x)), bonus: Math.min(10, Math.max(0, +view.querySelector('#cb').value || 0)), practice: view.querySelector('#cp').checked };
+      store.set('cos-exam-cfg', c);
+      store.set('cos-exam-cur', { cfg: c, qs: buildExam(c), ans: {}, flag: {}, chk: {}, cur: 0, start: Date.now(), paused: 0, pauseAt: null }); examView();
+    };
     return;
   }
+  const N = ex.qs.length, cfg = ex.cfg; ex.chk = ex.chk || {}; ex.paused = ex.paused || 0;
+  const save = () => store.set('cos-exam-cur', ex);
+  const leftMs = () => cfg.mins ? Math.max(0, ex.start + cfg.mins * 60e3 + ex.paused + (ex.pauseAt ? Date.now() - ex.pauseAt : 0) - Date.now()) : null;
   const draw = () => {
-    const q = ex.qs[ex.cur]; const left = Math.max(0, ex.start + 90 * 60e3 - Date.now());
-    view.innerHTML = `<div class="row" style="justify-content:space-between"><h2 style="margin:0">Spørgsmål ${ex.cur + 1} af 30 <span class="small mute">· ${ptsOf(q)} point</span></h2><span class="timer" id="tm"></span></div>
+    if (ex.pauseAt) {
+      view.innerHTML = `<div class="hero"><div><h1>Pause</h1><p class="lead">Tiden står stille, og spørgsmålene er skjult.</p><button class="pri" id="rs">Fortsæt eksamen</button></div></div>`;
+      view.querySelector('#rs').onclick = () => { ex.paused += Date.now() - ex.pauseAt; ex.pauseAt = null; save(); draw(); };
+      return;
+    }
+    const q = ex.qs[ex.cur]; const locked = !!ex.chk[ex.cur];
+    view.innerHTML = `<div class="row" style="justify-content:space-between"><h2 style="margin:0">Spørgsmål ${ex.cur + 1} af ${N} <span class="small mute">· ${ptsOf(q)} point</span></h2><span class="row"><span class="timer" id="tm">${cfg.mins ? '' : '∞'}</span>${cfg.mins ? '<button id="pz" title="Pause">Pause</button>' : ''}</span></div>
       <div class="qnav">${ex.qs.map((x, i) => `<button class="${answered(x, ex.ans[i]) ? 'ans' : ''}${i === ex.cur ? ' cur' : ''}${ex.flag[i] ? ' flag' : ''}" data-go="${i}">${i + 1}${ex.flag[i] ? '⚑' : ''}</button>`).join('')}</div>
-      <div class="qwrap"><div id="qb">${qHTML(q, ex.ans[ex.cur], false)}</div>
-      <div class="row"><button id="pv" ${ex.cur ? '' : 'disabled'}>← Forrige</button><button class="pri" id="nx">${ex.cur < 29 ? 'Næste →' : 'Til aflevering'}</button><button id="fl">${ex.flag[ex.cur] ? 'Fjern markering' : 'Markér ⚑'}</button><button id="sub">Aflever</button></div></div>`;
+      <p class="small mute">Besvaret ${ex.qs.filter((x, i) => answered(x, ex.ans[i])).length} · mangler ${ex.qs.filter((x, i) => !answered(x, ex.ans[i])).length} · markeret ${Object.values(ex.flag).filter(Boolean).length}</p>
+      <div class="qwrap"><div id="qb">${qHTML(q, ex.ans[ex.cur], locked)}</div>${locked ? fbHTML(q, score(q, ex.ans[ex.cur])) : ''}
+      <div class="row"><button id="pv" ${ex.cur ? '' : 'disabled'}>← Forrige</button>${cfg.practice && !locked ? '<button class="pri" id="ck">Tjek svar</button>' : ''}<button class="${cfg.practice && !locked ? '' : 'pri'}" id="nx">${ex.cur < N - 1 ? 'Næste →' : 'Til aflevering'}</button><button id="fl">${ex.flag[ex.cur] ? 'Fjern markering' : 'Markér ⚑'}</button><button id="sub">Aflever</button><button id="ab" class="small">Slet og start forfra</button></div></div>`;
     const box = view.querySelector('#qb');
-    bindQ(box, q, () => ex.ans[ex.cur], v => { ex.ans[ex.cur] = v; store.set('cos-exam-cur', ex); }, re => { if (re) draw(); else view.querySelectorAll('.qnav button')[ex.cur].classList.toggle('ans', answered(q, ex.ans[ex.cur])); });
-    view.querySelector('.qnav').onclick = e => { const g = e.target.closest('button'); if (g) { ex.cur = +g.dataset.go; store.set('cos-exam-cur', ex); draw(); } };
-    view.querySelector('#pv').onclick = () => { ex.cur--; draw(); };
-    view.querySelector('#nx').onclick = () => { if (ex.cur < 29) { ex.cur++; draw(); } else confirmSubmit(); };
-    view.querySelector('#fl').onclick = () => { ex.flag[ex.cur] = !ex.flag[ex.cur]; store.set('cos-exam-cur', ex); draw(); };
+    if (!locked) bindQ(box, q, () => ex.ans[ex.cur], v => { ex.ans[ex.cur] = v; save(); }, re => { if (re) draw(); else view.querySelectorAll('.qnav button')[ex.cur].classList.toggle('ans', answered(q, ex.ans[ex.cur])); });
+    view.querySelector('.qnav').onclick = e => { const g = e.target.closest('button'); if (g) { ex.cur = +g.dataset.go; save(); draw(); } };
+    view.querySelector('#pv').onclick = () => { ex.cur--; save(); draw(); };
+    view.querySelector('#nx').onclick = () => { if (ex.cur < N - 1) { ex.cur++; save(); draw(); } else confirmSubmit(); };
+    const ck = view.querySelector('#ck'); if (ck) ck.onclick = () => { if (!answered(q, ex.ans[ex.cur]) && q.type !== 'order') { ck.textContent = 'Vælg et svar først'; return; } ex.chk[ex.cur] = true; save(); draw(); };
+    view.querySelector('#fl').onclick = () => { ex.flag[ex.cur] = !ex.flag[ex.cur]; save(); draw(); };
     view.querySelector('#sub').onclick = confirmSubmit;
+    view.querySelector('#ab').onclick = () => { const b = view.querySelector('#ab'); if (b.dataset.sure) { clearInterval(timer); store.set('cos-exam-cur', null); examView(); } else { b.dataset.sure = 1; b.textContent = 'Klik igen for at slette forsøget'; } };
+    const pz = view.querySelector('#pz'); if (pz) pz.onclick = () => { ex.pauseAt = Date.now(); save(); draw(); };
     tick();
   };
   const confirmSubmit = () => {
@@ -216,19 +261,20 @@ function examView() {
     view.querySelector('.qwrap').appendChild(box); box.querySelector('#yes').onclick = submit; box.querySelector('#no').onclick = () => box.remove(); box.scrollIntoView({ block: 'nearest' });
   };
   let timer;
-  const tick = () => { clearInterval(timer); const t = () => { const el = document.getElementById('tm'); if (!el || location.hash !== '#eksamen') return clearInterval(timer); const left = Math.max(0, ex.start + 90 * 60e3 - Date.now()); el.textContent = `${Math.floor(left / 60e3)}:${String(Math.floor(left / 1e3) % 60).padStart(2, '0')}`; if (!left) { clearInterval(timer); submit(); } }; t(); timer = setInterval(t, 1000); };
+  const tick = () => { clearInterval(timer); if (!cfg.mins) return; const t = () => { const el = document.getElementById('tm'); if (!el || location.hash !== '#eksamen') return clearInterval(timer); const left = leftMs(); el.textContent = `${Math.floor(left / 60e3)}:${String(Math.floor(left / 1e3) % 60).padStart(2, '0')}`; el.classList.toggle('low', left < 5 * 60e3); if (!left) { clearInterval(timer); submit(); } }; t(); timer = setInterval(t, 1000); };
   const submit = () => {
     clearInterval(timer);
     const res = ex.qs.map((q, i) => ({ q, a: ex.ans[i], f: score(q, ex.ans[i]) }));
     const tot = res.reduce((s, r) => s + r.f * ptsOf(r.q), 0), max = res.reduce((s, r) => s + ptsOf(r.q), 0); const pct = Math.round(100 * tot / max);
+    const used = Math.round((Date.now() - ex.start - ex.paused) / 60e3);
     res.forEach(r => { if (answered(r.q, r.a)) record(keyOf(r.q), r.f); });
-    const hist = store.get('cos-exam-hist', []); hist.push({ t: Date.now(), pct, mins: Math.round((Date.now() - ex.start) / 60e3) }); store.set('cos-exam-hist', hist);
+    const hist = store.get('cos-exam-hist', []); hist.push({ t: Date.now(), pct, n: N, mins: used }); store.set('cos-exam-hist', hist);
     store.set('cos-exam-cur', null);
     const per = {}; res.forEach(r => { const c = r.q.ch; per[c] = per[c] || { s: 0, n: 0 }; per[c].s += r.f * ptsOf(r.q); per[c].n += ptsOf(r.q); });
-    view.innerHTML = `<h1>Resultat</h1><div class="hero"><div><p class="score">${pct} %</p><p class="lead">${(Math.round(tot * 100) / 100).toString().replace('.', ',')} af ${max} point · ${Math.round((Date.now() - ex.start) / 60e3)} min brugt</p></div>
-      <div class="bars">${CHS.filter(c => per[c]).map(c => `<div class="bar"><span>${esc(CH[c])}</span><span class="tr"><i class="${per[c].s / per[c].n < .6 ? 'y' : ''}" style="width:${Math.round(100 * per[c].s / per[c].n)}%"></i></span><span>${Math.round(100 * per[c].s / per[c].n)} %</span></div>`).join('')}</div></div>
+    view.innerHTML = `<h1>Resultat</h1><div class="hero"><div><p class="score">${pct} %</p><p class="lead">${fmtP(tot)} af ${max} point${cfg.bonus ? ` · med PA-bonus: ${fmtP(tot + cfg.bonus)} point` : ''} · ${used} min brugt</p></div>
+      <div class="bars">${[...CHS, 'g'].filter(c => per[c]).map(c => `<div class="bar"><span>${esc(CH[c])}</span><span class="tr"><i class="${per[c].s / per[c].n < .6 ? 'y' : ''}" style="width:${Math.round(100 * per[c].s / per[c].n)}%"></i></span><span>${Math.round(100 * per[c].s / per[c].n)} %</span></div>`).join('')}</div></div>
       <p class="small mute">Gule søjler = under 60 %: start der i morgen. Forkerte spørgsmål er lagt i din repetitionskø.</p>
-      <h2>Gennemgang</h2>${res.map((r, i) => `<div class="card" style="margin:12px 0"><p class="small mute">${i + 1}. ${esc(CH[r.q.ch])} · ${esc(r.q.t || '')} · ${(Math.round(r.f * ptsOf(r.q) * 100) / 100).toString().replace('.', ',')} af ${ptsOf(r.q)} point</p>${qHTML(r.q, r.a, true)}${fbHTML(r.q, r.f)}</div>`).join('')}
+      <h2>Gennemgang</h2>${res.map((r, i) => `<div class="card" style="margin:12px 0"><p class="small mute">${i + 1}. ${esc(CH[r.q.ch])} · ${esc(r.q.t || '')} · ${fmtP(r.f * ptsOf(r.q))} af ${ptsOf(r.q)} point</p>${qHTML(r.q, r.a, true)}${fbHTML(r.q, r.f)}</div>`).join('')}
       <a href="#home"><button class="pri">Til overblikket</button></a>`;
     window.scrollTo(0, 0);
   };
@@ -299,14 +345,15 @@ async function notesIndex() {
 }
 
 // ---------- practice setup ----------
-function practiceStart(chs, mixGen, n = 15, extra = false) {
-  let items = shuffle((extra ? window.QB : BANK).filter(q => chs.includes(q.ch)));
+function practiceStart(chs, mixGen, n = 15, extra = false, diff = '') {
+  let items = shuffle((extra ? window.QB : BANK).filter(q => chs.includes(q.ch) && (!diff || diffOf(q) === diff)));
   // weak/unseen first
   items.sort((a, b) => ((P[a.id] || { box: -1 }).box) - ((P[b.id] || { box: -1 }).box));
   items = items.slice(0, n);
-  const gch = chs.filter(c => typeof c === 'number' && c >= 1); for (let k = 0; k < Math.round(n / 6) && gch.length; k++) items.push({ genKey: Math.random() < .5 ? 'gloss_term' : 'gloss_def', arg: gch[Math.floor(Math.random() * gch.length)] });
+  if (diff && diff !== 'let') mixGen = false;
+  const gch = diff && diff !== 'let' ? [] : chs.filter(c => typeof c === 'number' && c >= 1); for (let k = 0; k < Math.round(n / 6) && gch.length; k++) items.push({ genKey: Math.random() < .5 ? 'gloss_term' : 'gloss_def', arg: gch[Math.floor(Math.random() * gch.length)] });
   if (mixGen) { const gs = GENS.filter(g => chs.includes(g.ch)); for (let k = 0; k < Math.round(n / 3) && gs.length; k++) items.push({ genKey: gs[Math.floor(Math.random() * gs.length)].k }); }
-  session('Øv ' + chs.map(c => CH[c]).join(', '), shuffle(items), { again: () => practiceStart(chs, mixGen, n, extra) });
+  session('Øv ' + chs.map(c => CH[c]).join(', '), shuffle(items), { again: () => practiceStart(chs, mixGen, n, extra, diff) });
 }
 function practiceView() {
   const sel = new Set(store.get('cos-sel', [1, 2]));
@@ -315,23 +362,25 @@ function practiceView() {
       <div class="pills" id="pl">${CHS.map(c => `<span class="pill ${sel.has(c) ? 'on' : ''}" data-c="${c}" role="checkbox" aria-checked="${sel.has(c)}" tabindex="0">${esc(CH[c])} <span class="small">${mastery(c).pct} %</span></span>`).join('')}</div>
       <div class="row" style="margin:16px 0"><label><input type="checkbox" id="mg" checked style="min-height:auto"> Bland regneøvelser ind</label>
       <label><input type="checkbox" id="xp" style="min-height:auto"> Medtag ikke-pensum (1.3, billeder/lyd, 1.9–1.10)</label>
+      <label>Sværhed <select id="df"><option value="">Alle</option><option value="let">Let</option><option value="middel">Middel</option><option value="svær">Svær</option></select></label>
       <label>Antal <select id="nq"><option>10</option><option selected>15</option><option>25</option><option value="999">Alle</option></select></label>
       <button class="pri" id="go">Start</button></div>
       <h2>Emner i spørgsmålsbanken</h2><div class="grid">${CHS.map(c => { const ts = {}; BANK.filter(q => q.ch === c).forEach(q => ts[q.t] = (ts[q.t] || 0) + 1); return `<div class="card"><h3>${esc(CH[c])}</h3><p class="small">${Object.entries(ts).map(([t, k]) => `<a href="#oev" data-t="${esc(t)}" data-ch="${c}">${esc(t)}</a> (${k})`).join(' · ')}</p></div>`; }).join('')}</div>`;
     view.querySelector('#pl').onclick = e => { const p = e.target.closest('.pill'); if (!p) return; const c = p.dataset.c === 'py' ? 'py' : +p.dataset.c; sel.has(c) ? sel.delete(c) : sel.add(c); store.set('cos-sel', [...sel]); draw(); };
     view.querySelector('#pl').onkeydown = e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.target.click(); } };
-    view.querySelector('#go').onclick = () => { if (!sel.size) return; practiceStart([...sel], view.querySelector('#mg').checked, +view.querySelector('#nq').value, view.querySelector('#xp').checked); };
+    view.querySelector('#go').onclick = () => { if (!sel.size) return; practiceStart([...sel], view.querySelector('#mg').checked, +view.querySelector('#nq').value, view.querySelector('#xp').checked, view.querySelector('#df').value); };
     view.querySelectorAll('[data-t]').forEach(a => a.onclick = e => { e.preventDefault(); const c = a.dataset.ch === 'py' ? 'py' : +a.dataset.ch; session('Emne: ' + a.dataset.t, shuffle(BANK.filter(q => q.ch === c && q.t === a.dataset.t))); });
   };
   draw();
 }
 function genView() {
   view.innerHTML = `<h1>Regneøvelser</h1><p class="lead">Uendelig mange nye opgaver af de typer der kommer til eksamen. Øv dem i hånden (ingen lommeregner til eksamen) – forklaringen viser metoden.</p>
-    <div class="row" style="margin-bottom:16px"><button class="pri" id="mix">Blandet: 15 tilfældige</button></div>
+    <div class="row" style="margin-bottom:16px"><button class="pri" id="mix">Blandet: 15 tilfældige</button><label><input type="checkbox" id="fm" ${store.get('cos-fill', false) ? 'checked' : ''} style="min-height:auto"> Skriv selv svaret (ingen svarmuligheder – sværere, men bedre træning)</label></div>
     <div class="grid">${CHS.filter(c => GENS.some(g => g.ch === c)).map(c => `<div class="card"><h3>${esc(CH[c])}</h3><div class="row">${GENS.filter(g => g.ch === c).map(g => { const p = P['gen-' + g.k]; return `<button data-g="${g.k}" style="text-align:left">${esc(g.label)}${p ? ` <span class="small mute">${'●'.repeat(p.box)}${'○'.repeat(5 - p.box)}</span>` : ''}</button>`; }).join('')}</div></div>`).join('')}</div>
     <details class="co" style="margin-top:20px"><summary>Ikke pensum (kun til baggrund)</summary><div class="row">${window.GENS.filter(g => g.x).map(g => `<button data-g="${g.k}">${esc(g.label)}</button>`).join('')}</div></details>`;
-  view.onclick = e => { const b = e.target.closest('[data-g]'); if (!b) return; view.onclick = null; const k = b.dataset.g; const lbl = window.GENS.find(g => g.k === k).label; session(lbl, Array.from({ length: 10 }, () => ({ genKey: k })), { noRequeue: true, again: () => { location.hash = '#regn'; } }); };
-  view.querySelector('#mix').onclick = e => { e.stopPropagation(); view.onclick = null; session('Blandede regneøvelser', Array.from({ length: 15 }, () => ({ genKey: GENS[Math.floor(Math.random() * GENS.length)].k })), { noRequeue: true }); };
+  view.onclick = e => { const b = e.target.closest('[data-g]'); if (!b) return; view.onclick = null; const k = b.dataset.g; const lbl = window.GENS.find(g => g.k === k).label; const fill = store.get('cos-fill', false); session(lbl, Array.from({ length: 10 }, () => ({ genKey: k, fill })), { noRequeue: true, again: () => { location.hash = '#regn'; } }); };
+  view.querySelector('#mix').onclick = e => { e.stopPropagation(); view.onclick = null; const fill = store.get('cos-fill', false); session('Blandede regneøvelser', Array.from({ length: 15 }, () => ({ genKey: GENS[Math.floor(Math.random() * GENS.length)].k, fill })), { noRequeue: true }); };
+  view.querySelector('#fm').onclick = e => { e.stopPropagation(); store.set('cos-fill', e.target.checked); };
 }
 
 
@@ -361,6 +410,29 @@ function lectView() {
     view.onclick = null; let items = shuffle(BANK.filter(q => inLect(L, q))); items.sort((a, b) => ((P[a.id] || { box: -1 }).box) - ((P[b.id] || { box: -1 }).box)); items = items.slice(0, 15);
     for (let k = 0; k < 5 && L.gens.length; k++) items.push({ genKey: pick(L.gens) });
     session('Lektion ' + L.n + ': ' + L.title, shuffle(items), { again: () => { location.hash = '#lektioner'; } }); };
+}
+
+
+// ---------- handbook: every question with its answer, for lookup (also offline/printed at the exam) ----------
+function ansText(q) {
+  if (q.type === 'single' || q.type === 'multi') return q.ok.map(i => q.opts[i]);
+  if (q.type === 'match') return q.pairs.map(p => (p[0].includes('\n') ? p[0].split('\n')[0] + ' …' : p[0]) + ' → ' + p[1]);
+  if (q.type === 'order') return [q.items.join(' → ')];
+  return [];
+}
+function handbookView() {
+  const chs = store.get('cos-hb-ch', '');
+  view.innerHTML = `<h1>Håndbog</h1><p class="lead">Alle ${BANK.length} spørgsmål med rigtige svar og forklaring. Brug søgefeltet (eller Ctrl+F) til at slå op. Til eksamen må du bruge egne noter offline: tryk "Print / gem som PDF" og gem den på din computer.</p>
+    <div class="row" style="margin-bottom:12px"><input id="hs" type="search" placeholder="Søg, fx bind, DMA, ROM, excess …" style="flex:1;min-width:200px" aria-label="Søg i håndbogen">
+    <select id="hc" aria-label="Kapitel"><option value="">Alle kapitler</option>${CHS.map(c => `<option value="${c}" ${String(c) === chs ? 'selected' : ''}>${esc(CH[c])}</option>`).join('')}</select>
+    <button id="hp">Print / gem som PDF</button></div><p class="small mute" id="hn"></p><div id="hl"></div>`;
+  const items = BANK.slice().sort((a, b) => String(a.ch).localeCompare(String(b.ch)) || a.t.localeCompare(b.t));
+  const html = items.map(q => `<div class="hbq" data-ch="${q.ch}" data-s="${esc((q.q + ' ' + (q.code || '') + ' ' + ansText(q).join(' ') + ' ' + (q.ex || '') + ' ' + q.t).toLowerCase())}"><p class="small mute">${esc(CH[q.ch])} · ${esc(q.t)}${q.ref ? ' · ' + esc(q.ref) : ''}</p><p><b>${esc(q.q)}</b></p>${q.code ? `<pre><code>${esc(q.code)}</code></pre>` : ''}<ul>${ansText(q).map(a => `<li>${a.includes('\n') ? `<pre><code>${esc(a)}</code></pre>` : esc(a)}</li>`).join('')}</ul>${q.ex ? `<p class="small">${esc(q.ex)}</p>` : ''}</div>`).join('');
+  view.querySelector('#hl').innerHTML = html;
+  const filter = () => { const t = view.querySelector('#hs').value.trim().toLowerCase(); const c = view.querySelector('#hc').value; store.set('cos-hb-ch', c); let n = 0;
+    view.querySelectorAll('.hbq').forEach(d => { const on = (!c || d.dataset.ch === c) && (!t || t.split(/\s+/).every(w => d.dataset.s.includes(w))); d.hidden = !on; if (on) n++; });
+    view.querySelector('#hn').textContent = `${n} spørgsmål vist`; };
+  view.querySelector('#hs').oninput = filter; view.querySelector('#hc').onchange = filter; view.querySelector('#hp').onclick = () => window.print(); filter();
 }
 
 // ---------- key terms (flashcards) ----------
@@ -465,6 +537,7 @@ function route() {
   else if (h === 'dagens') { const t = todaysItems(); session('Dagens træning', t.items, { again: () => session('Dagens træning', todaysItems().items) }); }
   else if (h === 'oev') practiceView();
   else if (h === 'lektioner') lectView();
+  else if (h === 'haandbog') handbookView();
   else if (h === 'regn') genView();
   else if (h === 'eksamen') examView();
   else if (h === 'noter') notesIndex();

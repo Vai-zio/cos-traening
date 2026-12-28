@@ -154,3 +154,8 @@ mark{background:var(--acc);color:var(--accInk)}
 .opt pre code{font-family:'JetBrains Mono',ui-monospace,monospace}
 .lect{border-left:5px solid var(--line);padding-left:14px;margin:18px 0}
 .lect h3{margin:0 0 4px}
+.timer.low{color:var(--bad)}
+.hbq{border-bottom:1px solid var(--plane);padding:10px 0}
+.hbq ul{margin:4px 0 6px 18px}
+.hbq li{color:var(--ok);font-weight:600}
+@media print{.top,.foot,#hs,#hc,#hp,#hn{display:none!important}.hbq{break-inside:avoid}pre{white-space:pre-wrap}}
