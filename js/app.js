@@ -494,16 +494,11 @@ function homeView() {
     <h2>Plan frem til eksamen</h2>${planHTML()}`;
 }
 const PLAN = [
-  ['2026-12-28', 'Kap. 1: tal og bits', "2's complement, excess, floating-point. Tag en kort diagnose i Dagens træning."],
-  ['2026-12-29', 'Kap. 2: CPU og Vole', 'Maskincyklus (IR før PC), instruktionstyper, masker. Kør eksemplerne i Vole-simulatoren.'],
-  ['2026-12-30', 'Kap. 3: OS + Python-læsning', 'Kernekomponenter, boot, processtilstande, deadlock. Spor Python-kode i hånden.'],
-  ['2026-12-31', 'Kap. 4.1–4.2: netværk', 'Netværksudstyr, IP, subnetting (7 attributter), NAT, DHCP, DNS.'],
-  ['2027-01-01', 'Let dag', 'Kun Dagens træning (20 min). Hvile er en del af læringen.'],
-  ['2027-01-02', 'Kap. 4.3–4.6: lag, HTTP, sockets', 'TCP/IP-lag og indkapsling, TCP vs UDP, socket-kald i rækkefølge, angreb.'],
-  ['2027-01-03', 'Kap. 5: algoritmer', 'Definitionen, Polya, løkker, rekursion, søgning og sortering, effektivitet.'],
-  ['2027-01-04', 'Eksamenssimulering 1', 'Fuld simulering under eksamensforhold. Gennemgå hvert forkert svar og læs noten.'],
-  ['2027-01-05', 'Svage emner + simulering 2', 'Øv de gule emner. Ny simulering om eftermiddagen. Gå tidligt i seng.'],
-  ['2027-01-06', 'Eksamen', 'Kort opvarmning med 10 spørgsmål. Hav noter, Vole-simulator og Thonny klar offline.'],
+  ['2027-01-02', 'Blød start (ca. 1 time)', 'Tag en eksamen med 10 spørgsmål i øvelsestilstand som diagnose. Øv derefter kun Regneøvelser i kap. 1: 2\'s complement og floating-point. De giver mange point og er nemme at lære.'],
+  ['2027-01-03', 'Kap. 1–2 + Python', 'Dagens træning. Vole: instruktionstyper (kun B og C er kontrol), maskincyklus (IR før PC), masker. Python: "hvilke prints kører aldrig" og match kode med algoritme. Slut med en eksamen på 20 spørgsmål i kap. 1, 2 og Python.'],
+  ['2027-01-04', 'Kap. 3–4 + simulering 1', 'Dagens træning. OS: boot loader i ROM, processtilstande, deadlock. Netværk: subnets, TCP/IP-lag, sockets (bind/listen/accept vs connect). Tag den første fulde simulering (30 spørgsmål, 90 min) og gennemgå alle fejl.'],
+  ['2027-01-05', 'Kap. 5 + svage emner + simulering 2', 'Dagens træning. Kap. 5: søgning, sortering, rekursion, effektivitet. Øv de emner der var gule i simulering 1. Ny fuld simulering. Gem Håndbogen som PDF til eksamen, og gå tidligt i seng.'],
+  ['2027-01-06', 'Eksamen', 'Kort opvarmning med 10 spørgsmål. Hav noter, Håndbog-PDF, Vole-simulator og Thonny klar offline.'],
 ];
 function planHTML() {
   const today = new Date(); const iso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
